@@ -1,0 +1,17 @@
+[package]
+name = "etl"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+polars = { version = "0.53", features = ["lazy", "dtype-date", "dtype-struct"] }
+postgres = { version = "0.19", features = ["with-chrono-0_4"] }
+chrono = "0.4"
+reqwest = { version = "0.12", features = ["json", "blocking"] }
+clap = { version = "4", features = ["derive", "env"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+tokio = { version = "1.49", features = ["full"] }
