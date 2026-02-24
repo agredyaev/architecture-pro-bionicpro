@@ -1,0 +1,87 @@
+@startuml c4_full
+' ============================================================================
+' Файл: c4_full.puml
+' Версия: 1.0 | Дата: 2026-02-24
+' Описание: Сводная C4-диаграмма уровня контейнеров BionicPRO
+'           Безопасность (SEC), Отчёты (RPT), Кеширование (PERF),
+'           CDC (CDC-001..CDC-004)
+' ============================================================================
+
+!pragma layout smetana
+
+!include <C4/C4_Container>
+!include ../../styles/yandex_c4_style.puml
+!include ../../styles/yandex_icons.puml
+
+skinparam dpi 280
+
+LAYOUT_LEFT_RIGHT()
+
+title BionicPRO - C4 Container (Сводная)
+
+Person(pilot, "Пилот протеза", "Пользователь бионического протеза.\nЗапрашивает отчёт о работе протеза", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(buyer, "Покупатель протеза", "Выбирает, заказывает\nи оплачивает протез", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+
+System_Boundary(bionicpro, "BionicPRO") {
+    Container(frontend, "Frontend", "React / TypeScript", "SPA клиентская часть.\nКнопка запроса отчёта (RPT-005).\nРабота через HttpOnly cookie (FE-001..FE-006)", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    Container(bff, "auth", "Rust / Axum", "BFF-сервис: PKCE, сессии, RBAC,\nAPI /reports, presigned URL\n(SEC-001..SEC-012, RPT-002..RPT-004,\nPERF-001, PERF-003, CDC-004)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+    ContainerDb(redis, "Redis", "Redis 7", "Сессии, маркеры,\nблокировки отчётов", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+    ContainerDb(crm_db, "CRM DB", "PostgreSQL 14\n(wal_level=logical)", "Клиенты, заказы, телеметрия\n(CDC-001: WAL для Debezium)", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+    ContainerDb(clickhouse, "ClickHouse", "ClickHouse", "OLAP-витрина\ncdc_report_data_mart\n(CDC-003, CDC-004)", $sprite="YandexManagedClickhouse,color=$YANDEX_ICON_COLOR")
+    ContainerDb(minio, "Minio", "S3-совместимое\nхранилище", "Бакет reports-bucket (приватный)\nJSON-отчёты (MN-001..MN-004)", $sprite="YandexObjectStorage,color=$YANDEX_ICON_COLOR")
+    Container(nginx, "Nginx CDN", "Nginx 1.25", "Кеширующий прокси перед Minio\ncdn.bionicpro.local\n(PERF-002, NG-001..NG-005)", $sprite="YandexCloudCdn,color=$YANDEX_ICON_COLOR")
+    Container(etl, "ETL", "Rust CLI\n(ConnectorX + Polars)", "Extract -> Transform -> Load\n(RPT-001)", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    Container(airflow, "Airflow 3", "Apache Airflow", "Оркестрация ETL\n(RPT-001)", $sprite="YandexDataProc,color=$YANDEX_ICON_COLOR")
+    Container(keycloak, "Keycloak", "IAM", "Аутентификация, авторизация,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+    Container(kafka, "Kafka", "Confluent 7.5", "Брокер сообщений\nТопики: crm.public.clients,\ncrm.public.orders\n(CDC-002)", $sprite="YandexMessageQueue,color=$YANDEX_ICON_COLOR")
+    Container(debezium, "Kafka Connect\n(Debezium)", "Debezium 2.5", "Захват изменений из WAL\nPostgreSQL (pgoutput)\n(CDC-001)", $sprite="YandexDataTransfer,color=$YANDEX_ICON_COLOR")
+}
+
+System_Ext(openldap, "OpenLDAP", "Внешний каталог пользователей\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+System_Ext(yandex_id, "Яндекс ID", "Внешний Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+System_Ext(shop, "Интернет-магазин", "Битрикс24", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+
+' --- Потоки пилота ---
+Rel(pilot, frontend, "Открывает SPA")
+Rel(frontend, bff, "GET /api/reports\n(credentials: include)")
+Rel(bff, keycloak, "OAuth 2.0 + PKCE (S256)")
+Rel(bff, redis, "Сессии, блокировки")
+Rel(bff, minio, "HEAD / PUT объект\n(aws-sdk-s3)")
+Rel(bff, clickhouse, "SELECT FROM\ncdc_report_data_mart FINAL\n(CDC-004)")
+
+' --- S3/CDN поток ---
+Rel_R(pilot, nginx, "GET presigned URL\nhttps://cdn.bionicpro.local/...")
+Rel(nginx, minio, "proxy_pass\n(проверка подписи на Minio)")
+
+' --- CDC-поток ---
+Rel(debezium, crm_db, "Чтение WAL\n(pgoutput, CDC-001)")
+Rel(debezium, kafka, "Публикация событий\n(CDC-002)")
+Rel(clickhouse, kafka, "KafkaEngine +\nMaterializedView\n(CDC-003)")
+
+' --- ETL-поток (batch) ---
+Rel(airflow, etl, "BashOperator:\nзапуск Rust CLI\n(@daily)")
+Rel(etl, crm_db, "Extract: SELECT")
+Rel(etl, clickhouse, "Load: INSERT INTO\nreport_data_mart")
+
+' --- Keycloak ---
+Rel(keycloak, openldap, "LDAP Federation\n(SEC-008)")
+Rel(keycloak, yandex_id, "Identity Brokering\n(SEC-009)")
+
+' --- Покупатель ---
+Rel(buyer, shop, "Выбор, заказ, оплата")
+
+note right of debezium
+  CDC-001: PostgresConnector, pgoutput
+  CDC-002: Топики crm.public.clients, crm.public.orders
+  KF-001: Автосоздание топиков отключено
+  KF-003: wal_level = logical
+end note
+
+note right of clickhouse
+  CDC-003: KafkaEngine + MaterializedView
+  CDC-004: ReplacingMergeTree(cdc_lsn)
+  CH-005: SELECT ... FINAL
+end note
+
+HIDE_STEREOTYPE()
+@enduml

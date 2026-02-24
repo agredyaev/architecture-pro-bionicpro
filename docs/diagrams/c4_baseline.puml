@@ -1,0 +1,54 @@
+@startuml c4_baseline
+' ============================================================================
+' Файл: c4_baseline.puml
+' Версия: 1.2 | Дата: 2026-02-24
+' Описание: Исходная C4-диаграмма уровня контейнеров BionicPRO (до изменений)
+' Источник: BionicPRO_C4_model.drawio.xml
+' ============================================================================
+
+!pragma layout smetana
+
+!include <C4/C4_Container>
+!include ../../styles/yandex_c4_style.puml
+!include ../../styles/yandex_icons.puml
+
+skinparam dpi 280
+
+LAYOUT_LEFT_RIGHT()
+
+title BionicPRO - C4 Container (Baseline)
+
+Person(pilot, "Пилот протеза", "Пользователь бионического протеза.\nИсточник миосигналов", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(buyer, "Покупатель протеза", "Выбирает, заказывает\nи оплачивает протез", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(operator, "Оператор производства", "Управляет заказами\nи производством в CRM", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(ml_engineer, "ML-инженер", "Обучает модели\nраспознавания движений", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+
+System_Boundary(bionicpro, "BionicPRO") {
+    Container(chip, "Программа в чипе протеза", "ESP32 / C++", "Чтение миодатчиков,\nраспознавание движений,\nпередача телеметрии", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+    Container(mobile_app, "Приложение настройки", "iOS, Android", "Донастройка протеза пилотом", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    Container(api, "API", "Backend", "Бизнес-логика и обработка запросов", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+    ContainerDb(db, "База данных", "PostgreSQL", "Хранение данных приложения", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+
+    Container(shop, "Интернет-магазин", "Битрикс24", "Выбор, заказ и оплата протеза", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    Container(crm, "CRM", "Битрикс24", "Управление клиентами и заказами", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    ContainerDb(crm_db, "CRM DB", "PostgreSQL", "Клиенты, заказы, телеметрия", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+    Container(cli_tool, "CLI Tool", "Backend", "Инструмент ML-инженера", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+}
+
+Rel_D(pilot, chip, "Передает миосигналы")
+Rel_D(pilot, mobile_app, "Управляет протезом")
+Rel_R(mobile_app, chip, "Команды настройки")
+Rel_D(chip, api, "Техническая телеметрия")
+Rel_R(mobile_app, api, "Запросы к API")
+Rel_D(api, db, "Чтение/запись")
+
+Rel_D(buyer, shop, "Выбор, заказ, оплата")
+Rel_R(shop, crm, "Синхронизация заказов")
+Rel_D(operator, crm, "Управление заказами")
+Rel_D(crm, crm_db, "Чтение/запись")
+
+Rel_D(ml_engineer, cli_tool, "Работа с данными")
+Rel_L(cli_tool, db, "Чтение/запись")
+
+HIDE_STEREOTYPE()
+@enduml
