@@ -1,0 +1,19 @@
+{
+  "name": "crm-postgres-connector",
+  "config": {
+    "connector.class": "io.debezium.connector.postgresql.PostgresConnector",
+    "database.hostname": "crm_db",
+    "database.port": "5432",
+    "database.user": "debezium_user",
+    "database.password": "__DEBEZIUM_PASSWORD__",
+    "database.dbname": "crm_db",
+    "database.server.name": "crm",
+    "plugin.name": "pgoutput",
+    "table.include.list": "public.clients,public.orders",
+    "topic.prefix": "crm",
+    "slot.name": "debezium_slot",
+    "publication.autocreate.mode": "filtered",
+    "heartbeat.interval.ms": "10000",
+    "tombstones.on.delete": "false"
+  }
+}
