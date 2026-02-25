@@ -35,15 +35,63 @@ pub struct ReportEntry {
     pub crm_order_date: String,
 }
 
-/// Проверка доступности данных за запрошенный период (RPT-004).
+/// Проверка доступности данных за запрошенный период (RPT-004, PERF-OPT-003).
+/// Кеширует max(report_date) в Redis с настраиваемым TTL.
 pub async fn check_data_availability(
     http_client: &reqwest::Client,
     clickhouse_url: &str,
+    redis_pool: &Pool,
     date_to: &str,
+    max_date_ttl_secs: u64,
 ) -> Result<(), AppError> {
     validate_date(date_to)
         .map_err(|e| AppError::BadRequest(format!("Invalid date_to: {e}")))?;
 
+    // PERF-OPT-003: проверяем Redis-кеш max_date.
+    let cache_key = "report_max_date";
+    let cached: Option<String> = redis_pool
+        .get(cache_key)
+        .await
+        .ok();
+
+    let max_date = if let Some(ref cached_val) = cached {
+        if !cached_val.is_empty()
+            && cached_val != "1970-01-01"
+            && cached_val != "0000-00-00"
+        {
+            tracing::debug!(max_date = %cached_val, "report_max_date from Redis cache");
+            cached_val.clone()
+        } else {
+            fetch_max_date_from_ch(http_client, clickhouse_url, redis_pool, cache_key, max_date_ttl_secs).await?
+        }
+    } else {
+        fetch_max_date_from_ch(http_client, clickhouse_url, redis_pool, cache_key, max_date_ttl_secs).await?
+    };
+
+    if max_date.is_empty() || max_date == "1970-01-01" || max_date == "0000-00-00" {
+        return Err(AppError::DataNotReady(
+            "No data available in cdc_report_data_mart".into(),
+        ));
+    }
+
+    if date_to > max_date.as_str() {
+        return Err(AppError::DataNotReady(format!(
+            "Requested date_to {} exceeds max processed date {}",
+            date_to, max_date
+        )));
+    }
+
+    Ok(())
+}
+
+/// Запрос max(report_date) из ClickHouse с сохранением в Redis.
+async fn fetch_max_date_from_ch(
+    http_client: &reqwest::Client,
+    clickhouse_url: &str,
+    redis_pool: &Pool,
+    cache_key: &str,
+    ttl_secs: u64,
+) -> Result<String, AppError> {
     let query = "SELECT max(report_date) FROM cdc_report_data_mart FINAL FORMAT TabSeparated";
 
     let response = http_client
@@ -58,21 +106,21 @@ pub async fn check_data_availability(
         .await
         .map_err(|e| AppError::Internal(format!("ClickHouse response: {}", e)))?;
 
-    let max_date = body.trim();
-    if max_date.is_empty() || max_date == "1970-01-01" || max_date == "0000-00-00" {
-        return Err(AppError::DataNotReady(
-            "No data available in cdc_report_data_mart".into(),
-        ));
-    }
+    let max_date = body.trim().to_string();
 
-    if date_to > max_date {
-        return Err(AppError::DataNotReady(format!(
-            "Requested date_to {} exceeds max processed date {}",
-            date_to, max_date
-        )));
-    }
+    // Кешируем в Redis с TTL.
+    let _: Result<(), _> = redis_pool
+        .set(
+            cache_key,
+            max_date.as_str(),
+            Some(Expiration::EX(ttl_secs as i64)),
+            None,
+            false,
+        )
+        .await;
 
-    Ok(())
+    tracing::debug!(max_date = %max_date, ttl_secs, "report_max_date cached in Redis");
+    Ok(max_date)
 }
 
 /// Выборка из витрины ClickHouse (RPT-002). user_id из сессии (RPT-003).
@@ -170,6 +218,7 @@ pub async fn fetch_report_s3(
     bucket: &str,
     presigned_ttl_secs: u64,
     cdn_base_url: &str,
+    max_date_ttl_secs: u64,
 ) -> Result<(String, bool), AppError> {
     let key = s3::object_key(user_id, date_from, date_to);
     let lock_key = format!("report_lock:{}", key);
@@ -194,6 +243,7 @@ pub async fn fetch_report_s3(
         s3_client,
         http_client,
         clickhouse_url,
+        redis_pool,
         user_id,
         date_from,
         date_to,
@@ -201,6 +251,7 @@ pub async fn fetch_report_s3(
         &key,
         presigned_ttl_secs,
         cdn_base_url,
+        max_date_ttl_secs,
     )
     .await;
 
@@ -216,6 +267,7 @@ async fn fetch_report_s3_inner(
     s3_client: &S3Client,
     http_client: &reqwest::Client,
     clickhouse_url: &str,
+    redis_pool: &Pool,
     user_id: &str,
     date_from: &str,
     date_to: &str,
@@ -223,6 +275,7 @@ async fn fetch_report_s3_inner(
     key: &str,
     presigned_ttl_secs: u64,
     cdn_base_url: &str,
+    max_date_ttl_secs: u64,
 ) -> Result<(String, bool), AppError> {
     // --- HEAD: проверка наличия объекта в Minio ---
     let exists = s3::head_object(s3_client, bucket, key).await?;
@@ -234,8 +287,11 @@ async fn fetch_report_s3_inner(
         return Ok((cdn_url, true));
     }
 
-    // --- MISS: SELECT из ClickHouse → PUT в Minio ---
-    tracing::debug!(key = key, "S3 MISS: fetching from ClickHouse");
+    // --- MISS: проверка доступности данных (RPT-004) + SELECT из ClickHouse → PUT в Minio ---
+    tracing::debug!(key = key, "S3 MISS: checking data availability and fetching from ClickHouse");
+
+    check_data_availability(http_client, clickhouse_url, redis_pool, date_to, max_date_ttl_secs).await?;
+
     let entries = fetch_report(http_client, clickhouse_url, user_id, date_from, date_to).await?;
 
     let json_body = serde_json::to_vec(&entries)
