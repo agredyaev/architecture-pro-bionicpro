@@ -33,8 +33,8 @@
 Клиентская часть (React SPA) не взаимодействует с Keycloak напрямую. Все операции авторизации проходят через `auth`:
 1. Клиент → `GET /login` → BFF генерирует PKCE, сохраняет `code_verifier` + `state` в сессию → HTTP 302 на Keycloak.
 2. Keycloak → `GET /callback?code=...&state=...` → BFF проверяет `state`, обменивает код + `code_verifier` + `client_secret` на маркеры → шифрует refresh_token (AES-256-GCM) → сохраняет в Redis → `Set-Cookie` → HTTP 302.
-3. Клиент → `GET /api/reports` (с cookie) → промежуточные слои проверяют сессию/роль → при истечении выполняется refresh → ротация session_id.
-4. Клиент → `GET/POST /api/{*path}` (с cookie) → промежуточные слои проверяют сессию/роль → при истечении выполняется refresh → ротация session_id → прокси к API.
+3. Клиент → `GET /api/reports` (с cookie) → промежуточные слои проверяют сессию/роль (PERF-OPT-005: `SessionData` в request extensions, однократное чтение из Redis) → при истечении выполняется refresh (проверка `access_token_expires_at` без JWT decode) → ротация session_id (управляется `ROTATE_SESSION_EACH_REQUEST`).
+4. Клиент → `GET/POST /api/{*path}` (с cookie) → промежуточные слои проверяют сессию/роль → при истечении выполняется refresh → ротация session_id → прокси к API (PERF-OPT-004: streaming body).
 
 ### 3.2. Слои DDD
 
@@ -54,6 +54,10 @@
 - `db_pool: sqlx::PgPool` — пул подключений к PostgreSQL.
 
 Передаётся через `State<AppState>` в каждый обработчик.
+
+Конфигурационные параметры (PERF-OPT-005):
+- `ROTATE_SESSION_EACH_REQUEST` (по умолчанию `true`) — управляет ротацией session_id.
+- `REPORT_MAX_DATE_TTL_SECS` (по умолчанию 60) — TTL кеша `max(report_date)` в Redis (PERF-OPT-003).
 
 ---
 
