@@ -1,35 +1,44 @@
-use axum::extract::{Request, State};
-use axum::middleware::Next;
-use axum::response::Response;
+use axum::{
+    extract::Request,
+    middleware::Next,
+    response::Response,
+};
 use tower_sessions::Session;
 
 use crate::error::AppError;
+use crate::models::session_data::SessionData;
 use crate::services::session::get_session_data;
-use crate::AppState;
 
-/// Промежуточный слой: проверка наличия и валидности сессии.
-/// Запросы без активной сессии получают 401.
+/// Промежуточный слой: проверка наличия активной сессии (SEC-002, PERF-OPT-005).
+/// Сохраняет SessionData в request extensions для повторного использования
+/// в token_refresh и обработчиках без дополнительных Redis-запросов.
 pub async fn session_guard(
-    State(_app_state): State<AppState>,
     session: Session,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let _session_data = get_session_data(&session).await?;
+    let session_data = get_session_data(&session).await?;
+    // PERF-OPT-005: сохранить в extensions для downstream middleware/handlers.
+    req.extensions_mut().insert(session_data);
     Ok(next.run(req).await)
 }
 
-/// Промежуточный слой: проверка роли prothetic_user для доступа к /reports (SEC-012).
+/// Промежуточный слой: проверка роли `prothetic_user` (SEC-012).
 pub async fn require_role_prothetic_user(
     session: Session,
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let session_data = get_session_data(&session).await?;
+    // PERF-OPT-005: пробуем из extensions (уже заполнено session_guard).
+    let session_data = if let Some(sd) = req.extensions().get::<SessionData>() {
+        sd.clone()
+    } else {
+        get_session_data(&session).await?
+    };
 
     if !session_data.roles.contains(&"prothetic_user".to_string()) {
         return Err(AppError::Forbidden(
-            "Role prothetic_user required".into(),
+            "Role 'prothetic_user' required".into(),
         ));
     }
 

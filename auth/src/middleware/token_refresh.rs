@@ -1,74 +1,67 @@
-use axum::extract::{Request, State};
-use axum::middleware::Next;
-use axum::response::Response;
-use oauth2::{RefreshToken, TokenResponse};
+use axum::{
+    extract::{Request, State},
+    middleware::Next,
+    response::Response,
+};
 use tower_sessions::Session;
 
 use crate::error::AppError;
+use crate::models::session_data::SessionData;
 use crate::services::session::{get_session_data, update_session_data};
-use crate::services::token::{
-    decrypt_refresh_token, encrypt_refresh_token, extract_claims, is_token_expired,
-};
+use crate::services::token::{exchange_refresh_token, is_token_expired};
 use crate::AppState;
 
-/// Промежуточный слой: автообновление access_token через refresh_token
-/// при истечении срока (SEC-005).
-/// Ротация session_id выполняется в session_rotation middleware (SEC-006, DRY).
+/// Промежуточный слой: проверка истечения access_token и автоматическое обновление (SEC-005, PERF-OPT-005).
+///
+/// Оптимизации:
+/// - Читает SessionData из request extensions (заполняется session_guard),
+///   минуя повторный Redis GET.
+/// - Проверяет `access_token_expires_at` вместо JWT decode; fallback на
+///   `is_token_expired()` только при `expires_at == 0` (legacy).
 pub async fn token_refresh(
     State(app_state): State<AppState>,
     session: Session,
-    req: Request,
+    mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    let mut session_data = get_session_data(&session).await?;
+    // PERF-OPT-005: читаем из extensions, fallback на Redis.
+    let mut session_data = if let Some(sd) = req.extensions().get::<SessionData>() {
+        sd.clone()
+    } else {
+        get_session_data(&session).await?
+    };
 
-    if is_token_expired(&session_data.access_token) {
+    // PERF-OPT-005: проверяем expires_at, JWT decode только при legacy (expires_at == 0).
+    let now = chrono::Utc::now().timestamp();
+    let expired = if session_data.access_token_expires_at > 0 {
+        session_data.access_token_expires_at <= now
+    } else {
+        // Legacy fallback: JWT decode.
+        is_token_expired(&session_data.access_token)
+    };
+
+    if expired {
         tracing::info!(
             user_id = %session_data.user_id,
             "access_token expired, refreshing via refresh_token"
         );
 
-        let refresh_token = decrypt_refresh_token(
+        let new_tokens = exchange_refresh_token(
+            &app_state.oauth_client,
+            &app_state.http_client,
             &session_data.encrypted_refresh_token,
             &app_state.config.encryption_key,
-        )?;
+        )
+        .await?;
 
-        let http_client = oauth2::reqwest::async_http_client;
-        let token_response = app_state
-            .oauth_client
-            .exchange_refresh_token(&RefreshToken::new(refresh_token))
-            .request_async(http_client)
-            .await
-            .map_err(|e| {
-                AppError::TokenRefreshFailed(format!("Refresh token exchange: {}", e))
-            })?;
-
-        let new_access_token = token_response.access_token().secret().clone();
-        let new_refresh_token = token_response
-            .refresh_token()
-            .map(|rt| rt.secret().clone());
-
-        let claims = extract_claims(&new_access_token)?;
-
-        session_data.access_token = new_access_token;
-        session_data.access_token_expires_at = claims.exp.unwrap_or(0);
-
-        if let Some(new_rt) = new_refresh_token {
-            session_data.encrypted_refresh_token =
-                encrypt_refresh_token(&new_rt, &app_state.config.encryption_key)?;
-        }
-
-        session_data.roles = claims
-            .realm_access
-            .map(|ra| ra.roles)
-            .unwrap_or_default();
+        session_data.access_token = new_tokens.access_token;
+        session_data.encrypted_refresh_token = new_tokens.encrypted_refresh_token;
+        session_data.access_token_expires_at = new_tokens.expires_at;
 
         update_session_data(&session, &session_data).await?;
 
-        tracing::info!(
-            user_id = %session_data.user_id,
-            "access_token refreshed successfully"
-        );
+        // Обновляем extensions для downstream.
+        req.extensions_mut().insert(session_data);
     }
 
     Ok(next.run(req).await)
