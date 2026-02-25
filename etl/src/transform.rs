@@ -1,8 +1,9 @@
 use polars::prelude::*;
+use serde::Serialize;
 
 use crate::error::EtlError;
 
-#[derive(Debug)]
+#[derive(Debug, Serialize)]
 pub struct ReportRow {
     pub user_id: u64,
     pub prosthesis_id: u64,
@@ -41,65 +42,79 @@ pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
         .collect()
         .map_err(|e| EtlError::Transform(e.to_string()))?;
 
+    // --- Pre-cast columns once before the loop (PERF-OPT-001) ---
+    let cast_col = |name: &str, dtype: &DataType| -> Result<Column, EtlError> {
+        aggregated
+            .column(name)
+            .map_err(|e| EtlError::Transform(format!("{name}: {e}")))?
+            .cast(dtype)
+            .map_err(|e| EtlError::Transform(format!("{name} cast: {e}")))
+    };
+
+    let user_id_col = cast_col("user_id", &DataType::Int64)?;
+    let user_id_arr = user_id_col.i64()
+        .map_err(|e| EtlError::Transform(format!("user_id: {e}")))?;
+
+    let prosthesis_id_col = cast_col("prosthesis_id", &DataType::Int64)?;
+    let prosthesis_id_arr = prosthesis_id_col.i64()
+        .map_err(|e| EtlError::Transform(format!("prosthesis_id: {e}")))?;
+
+    let total_movements_col = cast_col("total_movements", &DataType::Int64)?;
+    let total_movements_arr = total_movements_col.i64()
+        .map_err(|e| EtlError::Transform(format!("total_movements: {e}")))?;
+
+    let error_count_col = cast_col("error_count", &DataType::Int64)?;
+    let error_count_arr = error_count_col.i64()
+        .map_err(|e| EtlError::Transform(format!("error_count: {e}")))?;
+
+    let avg_response_ms_col = cast_col("avg_response_ms", &DataType::Float64)?;
+    let avg_response_ms_arr = avg_response_ms_col.f64()
+        .map_err(|e| EtlError::Transform(format!("avg_response_ms: {e}")))?;
+
+    let battery_avg_pct_col = cast_col("battery_avg_pct", &DataType::Float64)?;
+    let battery_avg_pct_arr = battery_avg_pct_col.f64()
+        .map_err(|e| EtlError::Transform(format!("battery_avg_pct: {e}")))?;
+
+    let signal_quality_col = cast_col("signal_quality_avg", &DataType::Float64)?;
+    let signal_quality_arr = signal_quality_col.f64()
+        .map_err(|e| EtlError::Transform(format!("signal_quality_avg: {e}")))?;
+
+    let report_date_col = cast_col("report_date", &DataType::String)?;
+    let report_date_arr = report_date_col.str()
+        .map_err(|e| EtlError::Transform(format!("report_date: {e}")))?;
+
+    let crm_client_name_col = cast_col("crm_client_name", &DataType::String)?;
+    let crm_client_name_arr = crm_client_name_col.str()
+        .map_err(|e| EtlError::Transform(format!("crm_client_name: {e}")))?;
+
+    let crm_order_date_col = cast_col("crm_order_date", &DataType::String)?;
+    let crm_order_date_arr = crm_order_date_col.str()
+        .map_err(|e| EtlError::Transform(format!("crm_order_date: {e}")))?;
+
+    // --- Build rows from pre-cast typed arrays ---
     let mut result = Vec::with_capacity(aggregated.height());
     for i in 0..aggregated.height() {
         let row = ReportRow {
-            user_id: get_i64(&aggregated, "user_id", i)? as u64,
-            prosthesis_id: get_i64(&aggregated, "prosthesis_id", i)? as u64,
-            report_date: get_str(&aggregated, "report_date", i)?,
-            avg_response_ms: get_f64(&aggregated, "avg_response_ms", i)?,
-            total_movements: get_i64(&aggregated, "total_movements", i)? as u64,
-            error_count: get_i64(&aggregated, "error_count", i)? as u32,
-            battery_avg_pct: get_f64(&aggregated, "battery_avg_pct", i)? as f32,
-            signal_quality: get_f64(&aggregated, "signal_quality_avg", i)? as f32,
-            crm_client_name: get_str(&aggregated, "crm_client_name", i)?,
-            crm_order_date: get_str(&aggregated, "crm_order_date", i)?,
+            user_id: user_id_arr.get(i)
+                .ok_or_else(|| EtlError::Transform(format!("user_id[{i}]: null")))? as u64,
+            prosthesis_id: prosthesis_id_arr.get(i)
+                .ok_or_else(|| EtlError::Transform(format!("prosthesis_id[{i}]: null")))? as u64,
+            report_date: report_date_arr.get(i).unwrap_or("").to_string(),
+            avg_response_ms: avg_response_ms_arr.get(i).unwrap_or(0.0),
+            total_movements: total_movements_arr.get(i)
+                .ok_or_else(|| EtlError::Transform(format!("total_movements[{i}]: null")))? as u64,
+            error_count: error_count_arr.get(i)
+                .ok_or_else(|| EtlError::Transform(format!("error_count[{i}]: null")))? as u32,
+            battery_avg_pct: battery_avg_pct_arr.get(i).unwrap_or(0.0) as f32,
+            signal_quality: signal_quality_arr.get(i).unwrap_or(0.0) as f32,
+            crm_client_name: crm_client_name_arr.get(i).unwrap_or("").to_string(),
+            crm_order_date: crm_order_date_arr.get(i).unwrap_or("").to_string(),
         };
         result.push(row);
     }
 
     tracing::info!(count = result.len(), "Transformed rows");
     Ok(result)
-}
-
-
-fn get_i64(df: &DataFrame, col_name: &str, idx: usize) -> Result<i64, EtlError> {
-    let val = df
-        .column(col_name)
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .cast(&DataType::Int64)
-        .map_err(|e| EtlError::Transform(format!("{col_name} cast: {e}")))?;
-    val.i64()
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .get(idx)
-        .ok_or_else(|| EtlError::Transform(format!("{col_name}[{idx}]: null")))
-}
-
-fn get_f64(df: &DataFrame, col_name: &str, idx: usize) -> Result<f64, EtlError> {
-    let val = df
-        .column(col_name)
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .cast(&DataType::Float64)
-        .map_err(|e| EtlError::Transform(format!("{col_name} cast: {e}")))?;
-    Ok(val
-        .f64()
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .get(idx)
-        .unwrap_or(0.0))
-}
-
-fn get_str(df: &DataFrame, col_name: &str, idx: usize) -> Result<String, EtlError> {
-    let val = df
-        .column(col_name)
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .cast(&DataType::String)
-        .map_err(|e| EtlError::Transform(format!("{col_name} cast: {e}")))?;
-    Ok(val
-        .str()
-        .map_err(|e| EtlError::Transform(format!("{col_name}: {e}")))?
-        .get(idx)
-        .unwrap_or("")
-        .to_string())
 }
 
 #[cfg(test)]

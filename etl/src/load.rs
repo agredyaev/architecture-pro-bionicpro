@@ -1,12 +1,10 @@
 use crate::error::EtlError;
 use crate::transform::ReportRow;
 
-/// Экранирование строки для ClickHouse SQL (R-006).
-fn escape_ch(s: &str) -> String {
-    s.replace('\\', "\\\\").replace('\'', "\\'")
-}
+/// Размер батча для JSONEachRow загрузки (PERF-OPT-002).
+const BATCH_SIZE: usize = 10_000;
 
-/// Вставка агрегированных данных в ClickHouse (RPT-001).
+/// Вставка агрегированных данных в ClickHouse через FORMAT JSONEachRow (RPT-001, PERF-OPT-002).
 pub async fn load_to_clickhouse(
     client: &reqwest::Client,
     ch_url: &str,
@@ -17,49 +15,40 @@ pub async fn load_to_clickhouse(
         return Ok(());
     }
 
-    let mut values = Vec::with_capacity(rows.len());
-    for row in rows {
-        values.push(format!(
-            "({user_id}, {prosthesis_id}, '{report_date}', {avg_response_ms}, \
-             {total_movements}, {error_count}, {battery_avg_pct}, {signal_quality}, \
-             '{crm_client_name}', '{crm_order_date}')",
-            user_id = row.user_id,
-            prosthesis_id = row.prosthesis_id,
-            report_date = escape_ch(&row.report_date),
-            avg_response_ms = row.avg_response_ms,
-            total_movements = row.total_movements,
-            error_count = row.error_count,
-            battery_avg_pct = row.battery_avg_pct,
-            signal_quality = row.signal_quality,
-            crm_client_name = escape_ch(&row.crm_client_name),
-            crm_order_date = escape_ch(&row.crm_order_date),
-        ));
-    }
+    for (batch_idx, chunk) in rows.chunks(BATCH_SIZE).enumerate() {
+        let mut body = String::from(
+            "INSERT INTO report_data_mart \
+             (user_id, prosthesis_id, report_date, avg_response_ms, \
+              total_movements, error_count, battery_avg_pct, signal_quality, \
+              crm_client_name, crm_order_date) FORMAT JSONEachRow\n",
+        );
 
-    let query = format!(
-        "INSERT INTO report_data_mart \
-         (user_id, prosthesis_id, report_date, avg_response_ms, \
-          total_movements, error_count, battery_avg_pct, signal_quality, \
-          crm_client_name, crm_order_date) VALUES {}",
-        values.join(", ")
-    );
+        for row in chunk {
+            let json_line = serde_json::to_string(row)
+                .map_err(|e| EtlError::Load(format!("JSON serialize: {e}")))?;
+            body.push_str(&json_line);
+            body.push('\n');
+        }
 
-    let response = client
-        .post(ch_url)
-        .body(query)
-        .send()
-        .await
-        .map_err(|e| EtlError::Load(e.to_string()))?;
-
-    if !response.status().is_success() {
-        let body = response
-            .text()
+        let response = client
+            .post(ch_url)
+            .body(body)
+            .send()
             .await
-            .unwrap_or_else(|_| "unknown".into());
-        return Err(EtlError::Load(format!(
-            "ClickHouse INSERT failed: {}",
-            body
-        )));
+            .map_err(|e| EtlError::Load(e.to_string()))?;
+
+        if !response.status().is_success() {
+            let resp_body = response
+                .text()
+                .await
+                .unwrap_or_else(|_| "unknown".into());
+            return Err(EtlError::Load(format!(
+                "ClickHouse INSERT batch {} failed: {}",
+                batch_idx, resp_body
+            )));
+        }
+
+        tracing::debug!(batch = batch_idx, rows = chunk.len(), "Batch loaded");
     }
 
     tracing::info!(count = rows.len(), "Loaded rows into ClickHouse");
@@ -185,9 +174,8 @@ mod tests {
     use super::*;
     use crate::transform::ReportRow;
 
-    #[test]
-    fn load_query_contains_explicit_columns() {
-        let row = ReportRow {
+    fn sample_row() -> ReportRow {
+        ReportRow {
             user_id: 1,
             prosthesis_id: 101,
             report_date: "2026-02-20".into(),
@@ -198,37 +186,65 @@ mod tests {
             signal_quality: 0.84,
             crm_client_name: "John Doe".into(),
             crm_order_date: "2025-06-15".into(),
-        };
-
-        let values = format!(
-            "({}, {}, '{}', {}, {}, {}, {}, {}, '{}', '{}')",
-            row.user_id,
-            row.prosthesis_id,
-            row.report_date,
-            row.avg_response_ms,
-            row.total_movements,
-            row.error_count,
-            row.battery_avg_pct,
-            row.signal_quality,
-            row.crm_client_name,
-            row.crm_order_date,
-        );
-        let query = format!(
-            "INSERT INTO report_data_mart \
-             (user_id, prosthesis_id, report_date, avg_response_ms, \
-              total_movements, error_count, battery_avg_pct, signal_quality, \
-              crm_client_name, crm_order_date) VALUES {}",
-            values
-        );
-        assert!(query.contains("user_id"));
-        assert!(query.contains("prosthesis_id"));
-        assert!(!query.contains("SELECT *"));
+        }
     }
 
     #[test]
-    fn escape_ch_handles_quotes_and_backslashes() {
-        assert_eq!(escape_ch("O'Brien"), "O\\'Brien");
-        assert_eq!(escape_ch("path\\to"), "path\\\\to");
-        assert_eq!(escape_ch("normal"), "normal");
+    fn json_each_row_serialization_contains_all_fields() {
+        let row = sample_row();
+        let json = serde_json::to_string(&row).unwrap();
+        assert!(json.contains("\"user_id\":1"));
+        assert!(json.contains("\"prosthesis_id\":101"));
+        assert!(json.contains("\"report_date\":\"2026-02-20\""));
+        assert!(json.contains("\"avg_response_ms\":85.0"));
+        assert!(json.contains("\"total_movements\":2200"));
+        assert!(json.contains("\"error_count\":3"));
+        assert!(json.contains("\"crm_client_name\":\"John Doe\""));
+        assert!(!json.contains("SELECT *"));
+    }
+
+    #[test]
+    fn json_each_row_batch_serialization() {
+        let rows = vec![sample_row(), sample_row(), sample_row()];
+        let mut body = String::from(
+            "INSERT INTO report_data_mart \
+             (user_id, prosthesis_id, report_date, avg_response_ms, \
+              total_movements, error_count, battery_avg_pct, signal_quality, \
+              crm_client_name, crm_order_date) FORMAT JSONEachRow\n",
+        );
+        for row in &rows {
+            let json_line = serde_json::to_string(row).unwrap();
+            body.push_str(&json_line);
+            body.push('\n');
+        }
+
+        assert!(body.contains("FORMAT JSONEachRow"));
+        assert!(body.contains("user_id"));
+        assert!(body.contains("prosthesis_id"));
+        // Три JSON-строки + header
+        let json_lines: Vec<&str> = body.lines().skip(1).filter(|l| !l.is_empty()).collect();
+        assert_eq!(json_lines.len(), 3, "Batch must contain exactly 3 JSON lines");
+    }
+
+    #[test]
+    fn json_serialization_special_chars() {
+        let mut row = sample_row();
+        row.crm_client_name = "O'Brien \"The Great\" \\test".into();
+        let json = serde_json::to_string(&row).unwrap();
+        // JSON автоматически экранирует кавычки и обратные слеши
+        assert!(json.contains("O'Brien"));
+        assert!(json.contains("\\\"The Great\\\""));
+        assert!(json.contains("\\\\test"));
+        // Проверяем что JSON валиден
+        let parsed: serde_json::Value = serde_json::from_str(&json).unwrap();
+        assert_eq!(
+            parsed["crm_client_name"].as_str().unwrap(),
+            "O'Brien \"The Great\" \\test"
+        );
+    }
+
+    #[test]
+    fn batch_size_constant_is_10000() {
+        assert_eq!(BATCH_SIZE, 10_000, "PERF-OPT-002: batch size must be 10000");
     }
 }
