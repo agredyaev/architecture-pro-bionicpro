@@ -57,7 +57,17 @@
 | CDC-002 | `debezium/connector-config.json` — `topic.prefix: crm`; `table.include.list: public.clients,public.orders` → топики `crm.public.clients`, `crm.public.orders` | TC-CDC-002: `kafka-console-consumer --topic crm.public.clients` → данные поступают (автоматизировано в `scripts/smoke_test.py: test_10_cdc`) |
 | CDC-003 | `clickhouse/init/02_cdc_tables.sql` — `crm_kafka_queue` (`ENGINE = Kafka`); `crm_to_mart` (`MaterializedView` → `cdc_report_data_mart`); фильтр `WHERE op IN ('c', 'u')` | TC-CDC-003: INSERT в PostgreSQL → запись в `cdc_report_data_mart` менее 30 секунд (автоматизировано в `scripts/smoke_test.py: test_10_cdc`) |
 | CDC-004 | `clickhouse/init/02_cdc_tables.sql` — `cdc_report_data_mart` (`ReplacingMergeTree(cdc_lsn)`); `auth/src/services/reports.rs` — `FROM cdc_report_data_mart FINAL` | TC-CDC-004: повторная отправка → `SELECT ... FINAL` → одна запись; TC-CDC-005: API возвращает данные из CDC-витрины |
-| KF-001 | `docker-compose.kafka.yaml` — `KAFKA_AUTO_CREATE_TOPICS_ENABLE: true` (исправлено для работы Debezium) | Инспекция конфигурации |
+| KF-001 | `docker-compose.kafka.yaml` — `KAFKA_AUTO_CREATE_TOPICS_ENABLE: true` | Инспекция конфигурации |
 | KF-003 | `docker-compose.yaml` — `command: postgres -c wal_level=logical` (crm_db) | Инспекция конфигурации |
 | CH-002 | `clickhouse/init/02_cdc_tables.sql` — `ENGINE = ReplacingMergeTree(cdc_lsn)` | Инспекция SQL |
 | CH-005 | `auth/src/services/reports.rs` — `SELECT ... FROM cdc_report_data_mart FINAL` | Инспекция кода |
+
+## Оптимизация производительности
+
+| Requirement_ID | Реализация | Тест |
+|---|---|---|
+| PERF-OPT-001 | `etl/src/transform.rs` — pre-cast колонок до цикла, типизированный доступ через `ChunkedArray` | TC-ETL-001, TC-ETL-002 (без изменений) |
+| PERF-OPT-002 | `etl/src/load.rs` — `FORMAT JSONEachRow`, батчи 10 000 строк | TC-ETL-004, TC-ETL-005, TC-ETL-006 |
+| PERF-OPT-003 | `auth/src/services/reports.rs` — Redis-кеш `report_max_date` (TTL 60s); `auth/src/routes/reports.rs` — S3 HEAD перед `check_data_availability` | TC-PERF-001 |
+| PERF-OPT-004 | `auth/src/routes/proxy.rs` — streaming request/response body | Существующие тесты proxy |
+| PERF-OPT-005 | `auth/src/middleware/session_guard.rs`, `token_refresh.rs` — `SessionData` в request extensions; `session_rotation.rs` — `ROTATE_SESSION_EACH_REQUEST` | TC-SEC-005, TC-SEC-006 |

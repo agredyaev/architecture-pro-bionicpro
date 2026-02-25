@@ -61,3 +61,13 @@
 | KF-003 | Inspection | `docker-compose.yaml` содержит `command: postgres -c wal_level=logical` для сервиса `crm_db` | Инспекция конфигурации |
 | CH-002 | Inspection | `clickhouse/init/02_cdc_tables.sql` содержит `ENGINE = ReplacingMergeTree(cdc_lsn)` | Инспекция SQL |
 | CH-005 | Inspection | `auth/src/services/reports.rs` содержит `FROM cdc_report_data_mart FINAL` в запросах `check_data_availability` и `fetch_report` | Инспекция кода |
+
+## Оптимизация производительности
+
+| Requirement_ID | Метод верификации | Критерий прохождения | Инструмент |
+|---|---|---|---|
+| PERF-OPT-001 | Test | `transform_aggregates_telemetry_by_prosthesis` зелёный; pre-cast колонок до цикла (инспекция) | `cargo test` (Docker) |
+| PERF-OPT-002 | Test | JSON-батч содержит корректные поля; спецсимволы экранированы; `BATCH_SIZE = 10_000` | `cargo test` (Docker) |
+| PERF-OPT-003 | Test, Inspection | `check_data_availability` использует Redis-кеш `report_max_date` (TTL 60s); S3 HEAD перед ClickHouse | Инспекция кода + `cargo test` |
+| PERF-OPT-004 | Inspection | `proxy_to_api` не вызывает `to_bytes()`; тело передаётся через `wrap_stream()` / `bytes_stream()` | Инспекция кода |
+| PERF-OPT-005 | Test, Inspection | `get_session_data` вызывается 1 раз в цепочке middleware; `access_token_expires_at` проверяется без JWT decode | Инспекция кода + `cargo test` |
