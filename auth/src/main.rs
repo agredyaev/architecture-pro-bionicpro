@@ -164,15 +164,15 @@ async fn main() {
         .layer(axum_mw::from_fn(
             middleware::csrf_guard::csrf_guard,
         ))
-        .layer(axum_mw::from_fn(
+        .layer(axum_mw::from_fn_with_state(
+            app_state.clone(),
             middleware::session_rotation::session_rotation,
         ))
         .layer(axum_mw::from_fn_with_state(
             app_state.clone(),
             middleware::token_refresh::token_refresh,
         ))
-        .layer(axum_mw::from_fn_with_state(
-            app_state.clone(),
+        .layer(axum_mw::from_fn(
             middleware::session_guard::session_guard,
         ));
 

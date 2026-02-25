@@ -23,6 +23,8 @@ pub struct Config {
     pub s3_secret_key: String,
     pub s3_presigned_ttl_secs: u64,
     pub cdn_base_url: String,
+    pub report_max_date_ttl_secs: u64,
+    pub rotate_session_each_request: bool,
 }
 
 impl fmt::Debug for Config {
@@ -48,6 +50,8 @@ impl fmt::Debug for Config {
             .field("s3_secret_key", &"***")
             .field("s3_presigned_ttl_secs", &self.s3_presigned_ttl_secs)
             .field("cdn_base_url", &self.cdn_base_url)
+            .field("report_max_date_ttl_secs", &self.report_max_date_ttl_secs)
+            .field("rotate_session_each_request", &self.rotate_session_each_request)
             .finish()
     }
 }
@@ -94,6 +98,13 @@ impl Config {
                 .unwrap_or(120),
             cdn_base_url: env::var("CDN_BASE_URL")
                 .unwrap_or_else(|_| "https://cdn.bionicpro.local".into()),
+            report_max_date_ttl_secs: env::var("REPORT_MAX_DATE_TTL_SECS")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(60),
+            rotate_session_each_request: env::var("ROTATE_SESSION_EACH_REQUEST")
+                .map(|v| v == "true" || v == "1")
+                .unwrap_or(true),
         }
     }
 

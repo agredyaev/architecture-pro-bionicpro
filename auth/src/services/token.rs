@@ -131,6 +131,49 @@ fn now_unix_secs() -> i64 {
         .as_secs() as i64
 }
 
+/// Результат обмена refresh_token (PERF-OPT-005: вынесено из middleware).
+pub struct RefreshResult {
+    pub access_token: String,
+    pub encrypted_refresh_token: String,
+    pub expires_at: i64,
+}
+
+/// Обмен refresh_token на новую пару access_token + refresh_token через Keycloak (SEC-005).
+pub async fn exchange_refresh_token(
+    oauth_client: &oauth2::basic::BasicClient,
+    _http_client: &reqwest::Client,
+    encrypted_rt: &str,
+    encryption_key: &str,
+) -> Result<RefreshResult, AppError> {
+    let refresh_token_str = decrypt_refresh_token(encrypted_rt, encryption_key)?;
+
+    let token_response = oauth_client
+        .exchange_refresh_token(&oauth2::RefreshToken::new(refresh_token_str))
+        .request_async(oauth2::reqwest::async_http_client)
+        .await
+        .map_err(|e| AppError::TokenRefreshFailed(format!("Refresh token exchange: {}", e)))?;
+
+    let new_access_token = oauth2::TokenResponse::access_token(&token_response)
+        .secret()
+        .clone();
+    let new_refresh_token = oauth2::TokenResponse::refresh_token(&token_response)
+        .map(|rt| rt.secret().clone());
+
+    let claims = extract_claims(&new_access_token)?;
+
+    let new_encrypted_rt = if let Some(new_rt) = new_refresh_token {
+        encrypt_refresh_token(&new_rt, encryption_key)?
+    } else {
+        encrypted_rt.to_string()
+    };
+
+    Ok(RefreshResult {
+        access_token: new_access_token,
+        encrypted_refresh_token: new_encrypted_rt,
+        expires_at: claims.exp.unwrap_or(0),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

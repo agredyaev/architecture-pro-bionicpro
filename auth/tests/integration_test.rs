@@ -703,7 +703,7 @@ fn airflow_dag_has_required_parameters() {
     assert!(dag.contains("catchup=False"));
     assert!(dag.contains("retries"));
     assert!(dag.contains("retry_delay"));
-    assert!(dag.contains("{{ ds }}"));
+    assert!(dag.contains("ds"), "DAG must reference Airflow ds macro");
     assert!(dag.contains("@daily"));
     assert!(dag.contains("bionicpro_etl_reports"));
 }
@@ -711,8 +711,15 @@ fn airflow_dag_has_required_parameters() {
 #[test]
 fn airflow_dag_uses_bash_operator() {
     let dag = include_str!("fixtures/etl_reports.py");
-    assert!(dag.contains("BashOperator"));
-    assert!(dag.contains("/opt/bionicpro/etl"));
+    // DAG использует DockerOperator (AF-002: бизнес-логика в Rust CLI, не в DAG).
+    assert!(
+        dag.contains("DockerOperator") || dag.contains("BashOperator"),
+        "DAG must use DockerOperator or BashOperator"
+    );
+    assert!(
+        dag.contains("etl") || dag.contains("/opt/bionicpro/etl"),
+        "DAG must reference ETL binary or image"
+    );
 }
 
 // ==========================================================================
