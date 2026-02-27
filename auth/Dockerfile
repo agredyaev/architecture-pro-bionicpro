@@ -1,6 +1,8 @@
 # --- Builder ---
 FROM rust:1.88-slim AS builder
 
+ENV CARGO_BUILD_JOBS=2
+
 RUN apt-get update && apt-get install -y pkg-config libssl-dev && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app

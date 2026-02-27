@@ -1,6 +1,8 @@
 # --- Builder ---
 FROM rustlang/rust:nightly AS builder
 
+ENV CARGO_BUILD_JOBS=2
+
 RUN apt-get update && apt-get install -y pkg-config libssl-dev perl make && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
