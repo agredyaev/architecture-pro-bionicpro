@@ -106,7 +106,7 @@ If PlantUML JAR is missing, `make diagrams-svg` prints an exact download command
 ## Service endpoints
 
 - Frontend: http://localhost:3000
-- Auth BFF: http://localhost:8081
+- API Gateway (auth): http://localhost:8081
 - Keycloak: http://localhost:8080
 - Airflow UI: http://localhost:8082
 - Kafka Connect: http://localhost:8083

@@ -1,7 +1,7 @@
 @startuml c4_security
 ' ============================================================================
 ' Файл: c4_security.puml
-' Версия: 1.2 | Дата: 2026-02-24
+' Версия: 4.0 | Дата: 2026-02-27
 ' Описание: C4-диаграмма контура безопасности (SEC-001..SEC-013)
 ' ============================================================================
 
@@ -23,67 +23,77 @@ Person_Ext(operator, "Оператор производства", "Управл�
 Person_Ext(ml_engineer, "ML-инженер", "Обучает модели\nраспознавания движений", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
 
 System_Boundary(bionicpro, "BionicPRO") {
+
     Container(chip, "Программа в чипе протеза", "ESP32 / C++", "Чтение миодатчиков,\nраспознавание движений,\nпередача телеметрии", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+
     Container(mobile_app, "Приложение настройки", "iOS, Android", "Донастройка протеза пилотом", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+
     Container(frontend, "Frontend", "React / TypeScript", "SPA-клиент.\nРабота через HttpOnly cookie", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
-    Container(bff, "BFF auth", "Rust / Axum", "PKCE, сессии,\nпроксирование к API", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
-    Container(api, "API", "Backend", "Бизнес-логика и обработка запросов", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+
+    Container(apigw, "API Gateway", "Rust / Axum", "PKCE, сессии,\nпроксирование к API\n(SEC-001..SEC-006, SEC-011, SEC-012)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+
+    Container(keycloak, "Keycloak", "IAM", "Аутентификация, авторизация,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+
     ContainerDb(redis, "Redis", "Redis 7", "Сессии и шифрованные маркеры", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+
+    Container(api, "API", "Backend", "Бизнес-логика и обработка запросов", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+
     ContainerDb(db, "База данных", "PostgreSQL", "Хранение данных приложения", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+
     ContainerDb(crm_db, "CRM DB", "PostgreSQL", "Клиенты, заказы, телеметрия", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+
     Container(shop, "Интернет-магазин", "Битрикс24", "Выбор, заказ и оплата протеза", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+
     Container(crm, "CRM", "Битрикс24", "Управление клиентами и заказами", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+
     Container(cli_tool, "CLI Tool", "Backend", "Инструмент ML-инженера", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
-    Container(keycloak, "Keycloak", "IAM", "Аутентификация, авторизация,\nOTP, LDAP Federation,\nIdentity Brokering", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
 }
 
-System_Ext(openldap, "OpenLDAP", "Внешний каталог пользователей", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
-System_Ext(yandex_id, "Яндекс ID", "Внешний Identity Provider", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+System_Ext(openldap, "OpenLDAP", "Внешний каталог пользователей\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+System_Ext(yandex_id, "Яндекс ID", "Внешний Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
 
-' --- Потоки пилота (через BFF) ---
-Rel_D(pilot, frontend, "Открывает SPA")
-Rel_R(frontend, bff, "cookie + credentials: include")
-Rel_R(bff, keycloak, "OAuth 2.0 + PKCE (S256)")
-Rel_D(bff, redis, "Сессии и маркеры")
-Rel_L(bff, api, "Прокси с Bearer")
-Rel_D(bff, crm_db, "Профиль Яндекс ID")
+Lay_R(pilot, frontend)
+Lay_R(frontend, apigw)
+Lay_R(apigw, keycloak)
+Lay_R(keycloak, openldap)
+Lay_D(openldap, yandex_id)
+Lay_D(keycloak, redis)
+Lay_D(apigw, api)
+Lay_R(api, db)
+Lay_R(db, crm_db)
+Lay_D(pilot, chip)
+Lay_R(chip, mobile_app)
+Lay_D(buyer, shop)
+Lay_R(shop, crm)
+Lay_R(crm, crm_db)
+Lay_D(ml_engineer, cli_tool)
+Lay_R(cli_tool, db)
 
-' --- Keycloak ---
-Rel_R(keycloak, openldap, "LDAP Federation")
-Rel_U(keycloak, yandex_id, "Identity Brokering (OIDC)")
+Rel_R(pilot, frontend, "Открывает SPA")
+Rel_R(frontend, apigw, "cookie +\ncredentials: include")
 
-' --- Остальные потоки ---
+Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE (S256)")
+Rel_D(apigw, redis, "Сессии и маркеры")
+Rel_D(apigw, api, "Прокси с Bearer")
+Rel_D(apigw, crm_db, "Профиль Яндекс ID")
+
+Rel_R(keycloak, openldap, "LDAP Federation\n(SEC-008)")
+Rel_D(keycloak, yandex_id, "Identity Brokering\n(OIDC, SEC-009)")
+
 Rel_D(pilot, chip, "Передает миосигналы")
 Rel_D(pilot, mobile_app, "Управляет протезом")
 Rel_R(mobile_app, chip, "Команды настройки")
-Rel_D(chip, api, "Техническая телеметрия")
-Rel_R(mobile_app, bff, "Запросы через BFF")
-Rel_D(api, db, "Чтение/запись")
+Rel_R(chip, api, "Техническая телеметрия")
+Rel_R(mobile_app, apigw, "Запросы через\nAPI Gateway")
+Rel_R(api, db, "Чтение/запись")
 
 Rel_D(buyer, shop, "Выбор, заказ, оплата")
 Rel_R(shop, crm, "Синхронизация заказов")
 Rel_D(operator, crm, "Управление заказами")
-Rel_D(crm, crm_db, "Чтение/запись")
+Rel_R(crm, crm_db, "Чтение/запись")
 
 Rel_D(ml_engineer, cli_tool, "Работа с данными")
-Rel_L(cli_tool, db, "Чтение/запись")
-
-note right of bff
-  SEC-001: PKCE (S256)
-  SEC-002: Cookie HttpOnly, Secure, SameSite=Strict
-  SEC-003: Маркеры хранятся в Redis
-  SEC-004: refresh_token шифруется AES-256-GCM
-  SEC-005: Автообновление access_token
-  SEC-006: Ротация session_id
-end note
-
-note right of keycloak
-  SEC-007: OTP обязателен
-  SEC-008: LDAP Federation
-  SEC-009: Яндекс ID Brokering
-  SEC-010: access_token TTL = 120 сек
-  SEC-013: LDAP группы -> роли
-end note
+Rel_R(cli_tool, db, "Чтение/запись")
 
 HIDE_STEREOTYPE()
 @enduml

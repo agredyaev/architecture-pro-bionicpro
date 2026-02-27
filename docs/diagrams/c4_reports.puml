@@ -1,8 +1,7 @@
 @startuml c4_reports
 ' ============================================================================
 ' Файл: c4_reports.puml
-' Версия: 2.0 | Дата: 2026-02-24
-' Изменения v2.0: добавлены Minio, Nginx CDN, S3-поток (PERF-001..PERF-003)
+' Версия: 5.0 | Дата: 2026-02-27
 ' Описание: C4-диаграмма контура отчётности и кеширования
 '           (RPT-001..RPT-005, PERF-001..PERF-003, MN-*, NG-*)
 ' ============================================================================
@@ -22,55 +21,42 @@ title BionicPRO - C4 Container (Отчётность + Кеширование)
 Person(pilot, "Пилот протеза", "Пользователь бионического протеза.\nЗапрашивает отчёт о работе протеза", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
 
 System_Boundary(bionicpro, "BionicPRO") {
+
     Container(frontend, "Frontend", "React / TypeScript", "SPA клиентская часть.\nКнопка запроса отчёта (RPT-005)", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
-    Container(bff, "auth", "Rust / Axum", "BFF-сервис: сессии, RBAC,\nAPI /reports (RPT-002, RPT-003)\nPresigned URL (PERF-001, PERF-003)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
-    ContainerDb(redis, "Redis", "Redis 7", "Сессии, маркеры,\nблокировки отчётов (SET NX EX 30)", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
-    ContainerDb(crm_db, "CRM DB", "PostgreSQL 14\n(wal_level=logical)", "Клиенты, заказы, телеметрия", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
-    ContainerDb(clickhouse, "ClickHouse", "ClickHouse", "OLAP-витрина\nreport_data_mart (batch)\ncdc_report_data_mart (CDC)\n(RPT-001, RPT-002, CDC-003)", $sprite="YandexManagedClickhouse,color=$YANDEX_ICON_COLOR")
-    ContainerDb(minio, "Minio", "S3-совместимое\nхранилище", "Бакет reports-bucket (приватный)\nJSON-отчёты (MN-001, MN-002)", $sprite="YandexObjectStorage,color=$YANDEX_ICON_COLOR")
-    Container(nginx, "Nginx CDN", "Nginx 1.25", "Кеширующий прокси перед Minio\ncdn.bionicpro.local\n(PERF-002, NG-001..NG-005)", $sprite="YandexCloudCdn,color=$YANDEX_ICON_COLOR")
-    Container(etl, "ETL", "Rust CLI\n(postgres + Polars 0.53)", "Extract -> Transform -> Load\n(RPT-001)", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
-    Container(airflow, "Airflow 3", "Apache Airflow", "Оркестрация ETL\nDAG bionicpro_etl_reports\n(RPT-001)", $sprite="YandexDataProc,color=$YANDEX_ICON_COLOR")
+
+    Container(apigw, "API Gateway", "Rust / Axum", "Сессии, RBAC,\nAPI /reports (RPT-002, RPT-003)\nPresigned URL (PERF-001, PERF-003)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+
     Container(keycloak, "Keycloak", "IAM", "Аутентификация, авторизация", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+
+    ContainerDb(redis, "Redis", "Redis 7", "Сессии, маркеры,\nблокировки отчётов\n(SET NX EX 30)", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+
+    ContainerDb(crm_db, "CRM DB", "PostgreSQL 14\n(wal_level=logical)", "Клиенты, заказы, телеметрия", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+
+    ContainerDb(clickhouse, "ClickHouse", "ClickHouse 23.8", "OLAP-витрина\nreport_data_mart (batch)\ncdc_report_data_mart (CDC)\n(RPT-001, RPT-002, CDC-003)", $sprite="YandexManagedClickhouse,color=$YANDEX_ICON_COLOR")
+
+    Container(airflow, "Airflow 3", "Apache Airflow", "Оркестрация ETL\nDAG bionicpro_etl_reports\n(RPT-001)", $sprite="YandexDataProc,color=$YANDEX_ICON_COLOR")
+
+    Container(etl, "ETL", "Rust CLI\n(postgres + Polars 0.53)", "Extract → Transform → Load\n(RPT-001)", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+
+    ContainerDb(minio, "Minio", "S3-совместимое\nхранилище", "Бакет reports-bucket (приватный)\nJSON-отчёты (MN-001, MN-002)", $sprite="YandexObjectStorage,color=$YANDEX_ICON_COLOR")
+
+    Container(nginx, "Nginx CDN", "Nginx 1.25", "Кеширующий прокси перед Minio\ncdn.bionicpro.local\n(PERF-002, NG-001..NG-005)", $sprite="YandexCloudCdn,color=$YANDEX_ICON_COLOR")
 }
 
-' --- Потоки пилота ---
-Rel(pilot, frontend, "Открывает SPA,\nнажимает кнопку отчёта")
-Rel(frontend, bff, "GET /api/reports\n(credentials: include)")
-Rel(bff, keycloak, "OAuth 2.0 + PKCE")
-Rel(bff, redis, "Сессии, блокировки\n(SET NX EX 30)")
-Rel(bff, minio, "HEAD / PUT объект\n(aws-sdk-s3)")
-Rel(bff, clickhouse, "SELECT FROM\ncdc_report_data_mart FINAL\n(промах кеша)")
+Rel_R(pilot, frontend, "Открывает SPA,\nнажимает кнопку отчёта")
+Rel_R(frontend, apigw, "GET /api/reports\n(credentials: include)")
 
-' --- S3/CDN поток ---
-Rel_R(pilot, nginx, "GET presigned URL\nhttps://cdn.bionicpro.local/...")
-Rel(nginx, minio, "proxy_pass\n(проверка подписи на Minio)")
+Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE")
+Rel_D(apigw, redis, "Сессии, блокировки\n(SET NX EX 30)")
+Rel_D(apigw, clickhouse, "SELECT FROM\ncdc_report_data_mart FINAL\n(промах кеша)")
+Rel_D(apigw, minio, "HEAD / PUT объект\n(aws-sdk-s3)")
 
-' --- ETL-поток ---
-Rel(airflow, etl, "BashOperator:\nзапуск Rust CLI по расписанию\n(@daily)")
-Rel(etl, crm_db, "Extract: SELECT\nклиенты, заказы, телеметрия")
-Rel(etl, clickhouse, "Load: INSERT INTO\nreport_data_mart")
+Rel_D(pilot, nginx, "GET presigned URL\nhttps://cdn.bionicpro.local/...")
+Rel_R(minio, nginx, "proxy_pass\n(проверка подписи)")
 
-note right of bff
-  PERF-001: HEAD Minio -> presigned URL (попадание)
-            или ClickHouse -> PUT Minio -> URL (промах)
-  PERF-003: Presigned URL, TTL 120 сек (HMAC-SHA256)
-  RPT-003: user_id из сессии, не из параметров
-  SEC-012: Роль prothetic_user обязательна
-end note
-
-note right of minio
-  MN-001: Бакет приватный (mc anonymous set запрещена)
-  MN-002: Доступ только через presigned URL
-  MN-003: URL формируется при каждом запросе
-end note
-
-note right of nginx
-  NG-001: proxy_set_header Host $host
-  NG-002: limit_req 10r/s
-  NG-004: proxy_cache_use_stale
-  NG-005: X-Cache-Status
-end note
+Rel_R(airflow, etl, "DockerOperator:\nзапуск Rust CLI\nпо расписанию (@daily)")
+Rel_D(crm_db, etl, "Extract: SELECT\nклиенты, заказы, телеметрия")
+Rel_D(clickhouse, etl, "Load: INSERT INTO\nreport_data_mart")
 
 HIDE_STEREOTYPE()
 @enduml
