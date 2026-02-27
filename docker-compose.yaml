@@ -14,6 +14,8 @@ services:
     <<: *service-defaults
     profiles: [task1, task2, task3]
     image: postgres:14
+    security_opt:
+      - no-new-privileges:false
     env_file:
       - .env
       - env/keycloak_db.env
@@ -47,7 +49,7 @@ services:
       retries: 12
       start_period: 20s
     volumes:
-      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json
+      - ./keycloak/realm-export.json:/opt/keycloak/data/import/realm-export.json:z
     ports:
       - "8080:8080"
     depends_on:
@@ -59,6 +61,8 @@ services:
     <<: *service-defaults
     profiles: [task1, task2, task3]
     image: postgres:14
+    security_opt:
+      - no-new-privileges:false
     env_file:
       - .env
       - env/crm_db.env
@@ -70,7 +74,7 @@ services:
       retries: 5
     volumes:
       - crm_db_data:/var/lib/postgresql/data
-      - ./crm_db/init:/docker-entrypoint-initdb.d
+      - ./crm_db/init:/docker-entrypoint-initdb.d:z
     expose:
       - "5432"
 
@@ -80,7 +84,18 @@ services:
     profiles: [task1, task2, task3]
     image: osixia/openldap:1.5.0
     healthcheck:
-      test: ["CMD", "ldapsearch", "-x", "-H", "ldap://localhost", "-s", "base", "-b", ""]
+      test:
+        [
+          "CMD",
+          "ldapsearch",
+          "-x",
+          "-H",
+          "ldap://localhost",
+          "-s",
+          "base",
+          "-b",
+          "",
+        ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -88,7 +103,7 @@ services:
     volumes:
       - openldap_data:/var/lib/ldap
       - openldap_config:/etc/ldap/slapd.d
-      - ./ldap/config.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/config.ldif
+      - ./ldap/config.ldif:/container/service/slapd/assets/config/bootstrap/ldif/custom/config.ldif:z
     expose:
       - "389"
     command: ["--copy-service"]
@@ -140,7 +155,11 @@ services:
       args:
         REACT_APP_BFF_URL: ${REACT_APP_BFF_URL}
     healthcheck:
-      test: ["CMD-SHELL", "curl -sf http://localhost:3000/ > /dev/null || wget -qO- http://localhost:3000/ > /dev/null 2>&1 || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl -sf http://localhost:3000/ > /dev/null || wget -qO- http://localhost:3000/ > /dev/null 2>&1 || exit 1",
+        ]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -159,7 +178,7 @@ services:
       retries: 5
     volumes:
       - clickhouse_data:/var/lib/clickhouse
-      - ./clickhouse/init:/docker-entrypoint-initdb.d
+      - ./clickhouse/init:/docker-entrypoint-initdb.d:z
     ports:
       - "8123:8123"
       - "9000:9000"
@@ -171,7 +190,11 @@ services:
     image: minio/minio:RELEASE.2024-01-16T16-07-38Z
     command: server /data --console-address ":9001"
     healthcheck:
-      test: ["CMD-SHELL", "mc alias set local http://localhost:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD >/dev/null 2>&1 && mc ready local"]
+      test:
+        [
+          "CMD-SHELL",
+          "mc alias set local http://localhost:9000 $$MINIO_ROOT_USER $$MINIO_ROOT_PASSWORD >/dev/null 2>&1 && mc ready local",
+        ]
       interval: 10s
       timeout: 5s
       retries: 10
@@ -205,7 +228,6 @@ services:
       minio:
         condition: service_healthy
 
-
   # --- Nginx (кеширующий прокси перед Minio) ---
   nginx:
     <<: *service-defaults
@@ -218,7 +240,7 @@ services:
       retries: 5
       start_period: 5s
     volumes:
-      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro
+      - ./nginx/nginx.conf:/etc/nginx/nginx.conf:ro,z
       - nginx_cache:/var/cache/nginx
     ports:
       - "80:80"
@@ -235,3 +257,7 @@ volumes:
   clickhouse_data:
   minio_data:
   nginx_cache:
+
+networks:
+  default:
+    name: architecture-bionicpro_default
