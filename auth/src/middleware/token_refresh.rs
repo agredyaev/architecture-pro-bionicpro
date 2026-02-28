@@ -11,32 +11,27 @@ use crate::services::session::{get_session_data, update_session_data};
 use crate::services::token::{exchange_refresh_token, is_token_expired};
 use crate::AppState;
 
-/// Промежуточный слой: проверка истечения access_token и автоматическое обновление (SEC-005, PERF-OPT-005).
+/// Access token refresh + session rotation (SEC-005, SEC-006, AUTH-002).
 ///
-/// Оптимизации:
-/// - Читает SessionData из request extensions (заполняется session_guard),
-///   минуя повторный Redis GET.
-/// - Проверяет `access_token_expires_at` вместо JWT decode; fallback на
-///   `is_token_expired()` только при `expires_at == 0` (legacy).
+/// Reads `SessionData` from request extensions (set by `session_guard`) to
+/// avoid a second Redis round-trip.
 pub async fn token_refresh(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
     mut req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    // PERF-OPT-005: читаем из extensions, fallback на Redis.
     let mut session_data = if let Some(sd) = req.extensions().get::<SessionData>() {
         sd.clone()
     } else {
         get_session_data(&session).await?
     };
 
-    // PERF-OPT-005: проверяем expires_at, JWT decode только при legacy (expires_at == 0).
     let now = chrono::Utc::now().timestamp();
     let expired = if session_data.access_token_expires_at > 0 {
         session_data.access_token_expires_at <= now
     } else {
-        // Legacy fallback: JWT decode.
+        // Legacy: no expires_at stored — fall back to JWT decode.
         is_token_expired(&session_data.access_token)
     };
 
@@ -60,8 +55,15 @@ pub async fn token_refresh(
 
         update_session_data(&session, &session_data).await?;
 
-        // Обновляем extensions для downstream.
         req.extensions_mut().insert(session_data);
+    }
+
+    // AUTH-002: optional session ID rotation per request (SEC-006), controlled
+    // by ROTATE_SESSION_EACH_REQUEST env var (default false — AUTH-003).
+    if app_state.config.rotate_session_each_request {
+        session.cycle_id().await.map_err(|e| {
+            AppError::Internal(format!("session rotation: {e}"))
+        })?;
     }
 
     Ok(next.run(req).await)
