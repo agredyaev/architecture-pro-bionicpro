@@ -3,8 +3,8 @@ use sqlx::PgPool;
 use crate::error::AppError;
 use crate::models::yandex_profile::YandexProfile;
 
-/// Сохранение или обновление профиля Яндекс ID в PostgreSQL.
-/// INSERT ON CONFLICT UPDATE (SEC-009).
+/// Saves or updates a Yandex ID profile in PostgreSQL (SEC-009).
+#[allow(dead_code)]
 pub async fn upsert_yandex_profile(
     pool: &PgPool,
     keycloak_user_id: &str,
