@@ -11,7 +11,7 @@ use crate::AppState;
 /// GET /login — генерация PKCE challenge, сохранение state в сессию,
 /// редирект на Keycloak (SEC-001).
 pub async fn login(
-    State(state): State<AppState>,
+    State(state): State<std::sync::Arc<AppState>>,
     session: Session,
 ) -> Result<Redirect, AppError> {
     let (pkce_challenge, pkce_verifier) = PkceCodeChallenge::new_random_sha256();

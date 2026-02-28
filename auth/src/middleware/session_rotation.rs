@@ -11,7 +11,7 @@ use crate::AppState;
 /// Промежуточный слой: ротация session_id при запросе к защищённому ресурсу (SEC-006, PERF-OPT-005).
 /// Управляется флагом `ROTATE_SESSION_EACH_REQUEST` (по умолчанию `true`).
 pub async fn session_rotation(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
     req: Request,
     next: Next,

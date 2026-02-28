@@ -20,7 +20,7 @@ pub struct CallbackParams {
 /// Шифрование refresh_token (SEC-004), сохранение в Redis (SEC-003).
 /// Установка cookie HttpOnly, Secure, SameSite=Strict (SEC-002).
 pub async fn callback(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
     Query(params): Query<CallbackParams>,
 ) -> Result<Redirect, AppError> {

@@ -9,7 +9,7 @@ use crate::AppState;
 
 /// POST /logout — инвалидация сессии в Redis, logout в Keycloak, очистка cookie.
 pub async fn logout(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
 ) -> Result<Redirect, AppError> {
     let session_data = get_session_data(&session).await;

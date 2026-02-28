@@ -26,7 +26,7 @@ pub struct ReportQuery {
 /// 4. ClickHouse → PUT в Minio → presigned URL (MISS).
 /// 5. Возврат CDN URL клиенту. Прямые ссылки на minio:9000 запрещены.
 pub async fn get_reports(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
     Query(params): Query<ReportQuery>,
 ) -> Result<impl IntoResponse, AppError> {

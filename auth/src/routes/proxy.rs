@@ -16,7 +16,7 @@ use crate::AppState;
 /// Вместо буферизации тела в памяти через `to_bytes()`, входящее и исходящее тела
 /// передаются потоково. Это снижает пиковое потребление RSS с 2×2MB до ~0.
 pub async fn proxy_to_api(
-    State(app_state): State<AppState>,
+    State(app_state): State<std::sync::Arc<AppState>>,
     session: Session,
     req: Request,
 ) -> Result<impl IntoResponse, AppError> {
