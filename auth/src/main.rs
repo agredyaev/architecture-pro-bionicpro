@@ -15,7 +15,6 @@ use oauth2::basic::BasicClient;
 use oauth2::{AuthUrl, ClientId, ClientSecret, RedirectUrl, TokenUrl};
 use sqlx::postgres::PgPoolOptions;
 use time::Duration;
-use tower_http::cors::{AllowOrigin, CorsLayer};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_sessions::cookie::SameSite;
 use tower_sessions::{Expiry, SessionManagerLayer};
@@ -30,19 +29,36 @@ mod routes;
 mod services;
 
 use config::Config as AppConfig;
+use middleware::cors::CorsConfig;
 
 #[derive(Clone)]
 pub struct AppState {
     pub config: Arc<AppConfig>,
-    pub oauth_client: BasicClient,
+    pub oauth_client: Arc<BasicClient>,
     pub http_client: reqwest::Client,
     pub db_pool: sqlx::PgPool,
     pub redis_pool: Pool,
     pub s3_client: S3Client,
+    pub health_cache: services::health::HealthCache,
+    pub cors_config: Arc<CorsConfig>,
 }
+
+#[cfg(feature = "heap-profile")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
 
 #[tokio::main]
 async fn main() {
+    #[cfg(feature = "heap-profile")]
+    let _profiler = dhat::Profiler::new_heap();
+
+    #[cfg(feature = "cpu-profile")]
+    let pprof_guard = pprof::ProfilerGuardBuilder::default()
+        .frequency(100)
+        .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+        .build()
+        .unwrap();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -53,7 +69,17 @@ async fn main() {
     let config = AppConfig::from_env();
     tracing::info!(listen_addr = %config.listen_addr, "Starting auth");
 
-    // --- Проверка зависимостей (А-004: отказ при запуске) ---
+    #[cfg(feature = "cpu-profile")]
+    tokio::spawn(async move {
+        tokio::signal::ctrl_c().await.unwrap();
+        if let Ok(report) = pprof_guard.report().build() {
+            let mut file = std::fs::File::create("flamegraph-cpu.svg").unwrap();
+            report.flamegraph(&mut file).unwrap();
+            tracing::info!("CPU Flamegraph saved to flamegraph-cpu.svg");
+        }
+    });
+
+    // А-004: fail fast if dependencies are unavailable at startup.
     let db_pool = PgPoolOptions::new()
         .max_connections(config.db_max_connections)
         .connect(&config.database_url)
@@ -74,7 +100,7 @@ async fn main() {
 
     tracing::info!("Redis connection established");
 
-    // --- OAuth2 клиент (PKCE) ---
+    // SEC-002: PKCE OAuth2 client.
     let oauth_client = BasicClient::new(
         ClientId::new(config.keycloak_client_id.clone()),
         Some(ClientSecret::new(config.keycloak_client_secret.clone())),
@@ -91,7 +117,6 @@ async fn main() {
         .build()
         .expect("Failed to build HTTP client");
 
-    // --- S3 клиент (Minio, PERF-001/PERF-003) ---
     let s3_credentials = Credentials::new(
         &config.s3_access_key,
         &config.s3_secret_key,
@@ -110,16 +135,20 @@ async fn main() {
 
     tracing::info!(endpoint = %config.s3_endpoint, bucket = %config.s3_bucket, "S3 client configured");
 
-    let app_state = AppState {
+    let cors_config = Arc::new(CorsConfig::new(&config.frontend_url));
+
+    let app_state = Arc::new(AppState {
         config: Arc::new(config.clone()),
-        oauth_client,
+        oauth_client: Arc::new(oauth_client),
         http_client,
         db_pool,
         redis_pool: redis_pool.clone(),
         s3_client,
-    };
+        health_cache: services::health::HealthCache::new(),
+        cors_config,
+    });
 
-    // --- Сессии (SEC-002: HttpOnly, Secure, SameSite=Strict; SEC-011: 30 мин) ---
+    // SEC-002: HttpOnly, Secure, SameSite=Strict; SEC-011: 30 min inactivity expiry.
     let session_store = RedisStore::new(redis_pool);
     let session_layer = SessionManagerLayer::new(session_store)
         .with_name("bionicpro_session")
@@ -128,26 +157,6 @@ async fn main() {
         .with_secure(config.cookie_secure)
         .with_expiry(Expiry::OnInactivity(Duration::minutes(30)));
 
-    // --- CORS ---
-    let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::exact(
-            config.frontend_url.parse().expect("Invalid FRONTEND_URL"),
-        ))
-        .allow_methods([
-            axum::http::Method::GET,
-            axum::http::Method::POST,
-            axum::http::Method::OPTIONS,
-        ])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            axum::http::HeaderName::from_static("x-csrf-token"),
-        ])
-        .allow_credentials(true);
-
-    // --- Маршрутизация ---
-    // Защищённые маршруты: session_guard → token_refresh → session_rotation (SEC-006).
-    // Ротация session_id при каждом запросе к защищённому ресурсу,
-    // независимо от выполнения refresh.
     let protected_routes = Router::new()
         .route("/me", get(routes::me::me))
         .route(
@@ -161,13 +170,6 @@ async fn main() {
             "/api/{*path}",
             get(routes::proxy::proxy_to_api).post(routes::proxy::proxy_to_api),
         )
-        .layer(axum_mw::from_fn(
-            middleware::csrf_guard::csrf_guard,
-        ))
-        .layer(axum_mw::from_fn_with_state(
-            app_state.clone(),
-            middleware::session_rotation::session_rotation,
-        ))
         .layer(axum_mw::from_fn_with_state(
             app_state.clone(),
             middleware::token_refresh::token_refresh,
@@ -183,7 +185,6 @@ async fn main() {
         .route("/logout", post(routes::logout::logout))
         .merge(protected_routes)
         .layer(session_layer)
-        .layer(cors)
         .layer(SetResponseHeaderLayer::overriding(
             header::X_CONTENT_TYPE_OPTIONS,
             HeaderValue::from_static("nosniff"),
@@ -192,9 +193,12 @@ async fn main() {
             header::X_FRAME_OPTIONS,
             HeaderValue::from_static("DENY"),
         ))
+        .layer(axum_mw::from_fn_with_state(
+            app_state.clone(),
+            middleware::cors::cors_middleware,
+        ))
         .with_state(app_state);
 
-    // --- Запуск сервера с корректным завершением ---
     let listener = tokio::net::TcpListener::bind(&config.listen_addr)
         .await
         .expect("Failed to bind listener");
