@@ -1,6 +1,8 @@
 use std::env;
 use std::fmt;
 
+use axum::http::HeaderValue;
+
 #[derive(Clone)]
 pub struct Config {
     pub listen_addr: String,
@@ -71,8 +73,16 @@ impl Config {
             redis_url: env::var("REDIS_URL").expect("REDIS_URL is required"),
             database_url: env::var("DATABASE_URL").expect("DATABASE_URL is required"),
             encryption_key: env::var("ENCRYPTION_KEY").expect("ENCRYPTION_KEY is required"),
-            frontend_url: env::var("FRONTEND_URL")
-                .unwrap_or_else(|_| "http://localhost:3000".into()),
+            // AUTH-004: ранняя валидация FRONTEND_URL — паника при старте с понятным сообщением,
+            // а не где-то в глубине CorsLayer::new() с потерей контекста.
+            frontend_url: {
+                let raw = env::var("FRONTEND_URL")
+                    .unwrap_or_else(|_| "http://localhost:3000".into());
+                HeaderValue::from_str(&raw).unwrap_or_else(|_| {
+                    panic!("FRONTEND_URL={raw:?} contains characters invalid for an HTTP header value")
+                });
+                raw
+            },
             cookie_secure: env::var("COOKIE_SECURE")
                 .map(|v| v == "true" || v == "1")
                 .unwrap_or(false),
@@ -102,9 +112,12 @@ impl Config {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(60),
+            // AUTH-003: ротация session_id по умолчанию отключена.
+            // OWASP требует ротацию при логине (выполняется в /callback),
+            // а не на каждый запрос. Дефолт true → false снижает Redis-запись на ~50%.
             rotate_session_each_request: env::var("ROTATE_SESSION_EACH_REQUEST")
                 .map(|v| v == "true" || v == "1")
-                .unwrap_or(true),
+                .unwrap_or(false),
         }
     }
 
