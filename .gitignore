@@ -1,2 +1,25 @@
 /postgres-keycloak-data
 2024__yandex-architecture-sso.code-workspace
+.tmp/
+
+# Secrets
+.env
+env/
+.venv/
+
+# Rust
+auth/target/
+
+# Docker volumes
+crm_db_data/
+keycloak_db_data/
+
+# Node
+frontend/node_modules/
+
+# Python
+bionicpro-etl/venv/
+__pycache__
+
+# PlantUML
+plantuml-*.jar

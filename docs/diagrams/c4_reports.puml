@@ -1,0 +1,63 @@
+@startuml c4_reports
+' ============================================================================
+' File: c4_reports.puml
+' Version: 6.0 | Date: 2026-02-28
+' Description: C4 Container diagram — Reporting & Caching
+'              (RPT-001..RPT-005, PERF-001..PERF-003, MN-*, NG-*)
+' ============================================================================
+
+!pragma layout smetana
+
+!include <C4/C4_Container>
+!include ../../styles/yandex_c4_style.puml
+!include ../../styles/yandex_icons.puml
+
+LAYOUT_LANDSCAPE()
+
+title BionicPRO - C4 Container (Reporting & Caching)
+
+Person(pilot, "Prosthesis Pilot", "Bionic prosthesis user.\nRequests prosthesis report", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+
+System_Boundary(bionicpro, "BionicPRO") {
+
+    Boundary(edge, "Edge & Client Layer", $tags="layer") {
+        Container(frontend, "Frontend", "React / TypeScript", "SPA client.\nReport request button (RPT-005)", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(nginx, "Nginx CDN", "Nginx 1.25", "Caching proxy for Minio\ncdn.bionicpro.local\n(PERF-002, NG-001..NG-005)", $sprite="YandexNetworkLoadBalancer,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(gateway, "Gateway & IAM Layer", $tags="layer") {
+        Container(apigw, "API Gateway", "Rust / Axum", "Sessions, RBAC,\nAPI /reports (RPT-002, RPT-003)\nPresigned URL (PERF-001, PERF-003)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(keycloak, "Keycloak", "IAM", "Authentication, authorization", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+        ContainerDb(redis, "Redis", "Redis 7", "Sessions, tokens,\nreport locks\n(SET NX EX 30)", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(processing, "Processing Layer", $tags="layer") {
+        Container(airflow, "Airflow 3", "Apache Airflow", "ETL orchestration\nDAG bionicpro_etl_reports\n(RPT-001)", $sprite="YandexDataProc,color=$YANDEX_ICON_COLOR")
+        Container(etl, "ETL", "Rust CLI\n(sqlx + Polars)", "Extract -> Transform -> Load\n(RPT-001)", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(data, "Data Storage Layer", $tags="layer") {
+        ContainerDb(crm_db, "CRM DB", "PostgreSQL 14\n(wal_level=logical)", "Customers, orders, telemetry", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+        ContainerDb(clickhouse, "ClickHouse", "ClickHouse 23.8", "OLAP data mart\nreport_data_mart (batch)\ncdc_report_data_mart (CDC)\n(RPT-001, RPT-002, CDC-003)", $sprite="YandexManagedClickhouse,color=$YANDEX_ICON_COLOR")
+        ContainerDb(minio, "Minio", "S3-compatible\nstorage", "Bucket reports-bucket (private)\nJSON reports (MN-001, MN-002)", $sprite="YandexObjectStorage,color=$YANDEX_ICON_COLOR")
+    }
+}
+
+Rel_R(pilot, frontend, "Opens SPA,\nclicks report button")
+Rel_R(pilot, nginx, "GET presigned URL\nhttps://cdn.bionicpro.local/...")
+
+Rel_R(frontend, apigw, "GET /api/reports\n(credentials: include)")
+
+Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE")
+Rel_R(apigw, redis, "Sessions, locks\n(SET NX EX 30)")
+Rel_R(apigw, clickhouse, "SELECT FROM\ncdc_report_data_mart FINAL\n(cache miss)")
+Rel_R(apigw, minio, "HEAD / PUT object\n(aws-sdk-s3)")
+
+Rel_R(nginx, minio, "proxy_pass\n(signature check)")
+
+Rel_R(airflow, etl, "DockerOperator:\nRust CLI launch\n(@daily)")
+Rel_R(etl, crm_db, "Extract: SELECT\ncustomers, orders, telemetry")
+Rel_R(etl, clickhouse, "Load: INSERT INTO\nreport_data_mart")
+
+HIDE_STEREOTYPE()
+@enduml

@@ -1,0 +1,81 @@
+@startuml c4_security
+' ============================================================================
+' File: c4_security.puml
+' Version: 5.0 | Date: 2026-02-28
+' Description: C4 Container diagram — Security (SEC-001..SEC-013)
+' ============================================================================
+
+!pragma layout smetana
+
+!include <C4/C4_Container>
+!include ../../styles/yandex_c4_style.puml
+!include ../../styles/yandex_icons.puml
+
+LAYOUT_LANDSCAPE()
+
+title BionicPRO - C4 Container (Security)
+
+Person(pilot, "Prosthesis Pilot", "Bionic prosthesis user.\nSource of myo-signals", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(buyer, "Buyer", "Selects, orders\nand pays for prosthesis", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(operator, "Production Operator", "Manages orders\nand manufacturing in CRM", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(ml_engineer, "ML Engineer", "Trains gesture\nrecognition models", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+
+System_Boundary(bionicpro, "BionicPRO") {
+
+    Boundary(edge, "Edge & Client Layer", $tags="layer") {
+        Container(chip, "Prosthesis Firmware", "ESP32 / C++", "Myo-sensor reading,\ngesture recognition,\ntelemetry transmission", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+        Container(mobile_app, "Mobile App", "iOS, Android", "Prosthesis configuration\nby pilot", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(frontend, "Frontend", "React / TypeScript", "SPA client.\nHttpOnly cookie auth", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(gateway, "Gateway & IAM Layer", $tags="layer") {
+        Container(apigw, "API Gateway", "Rust / Axum", "PKCE, sessions,\nAPI proxying\n(SEC-001..SEC-006, SEC-011, SEC-012)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(keycloak, "Keycloak", "IAM", "Authentication, authorization,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+        ContainerDb(redis, "Redis", "Redis 7", "Sessions, encrypted tokens", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(processing, "Processing Layer", $tags="layer") {
+        Container(api, "API", "Backend", "Business logic\nand request handling", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(shop, "Online Store", "Bitrix24", "Prosthesis selection,\nordering and payment", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(crm, "CRM", "Bitrix24", "Customer and order\nmanagement", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(cli_tool, "CLI Tool", "Backend", "ML Engineer tooling", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(data, "Data Storage Layer", $tags="layer") {
+        ContainerDb(db, "App Database", "PostgreSQL", "Application data storage", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+        ContainerDb(crm_db, "CRM DB", "PostgreSQL", "Customers, orders, telemetry", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+    }
+}
+
+System_Ext(openldap, "OpenLDAP", "External user directory\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+System_Ext(yandex_id, "Yandex ID", "External Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+
+Rel_R(pilot, frontend, "Opens SPA")
+Rel_R(pilot, chip, "Sends myo-signals")
+Rel_R(pilot, mobile_app, "Controls prosthesis")
+
+Rel_R(frontend, apigw, "cookie +\ncredentials: include")
+Rel_R(mobile_app, apigw, "Requests via\nAPI Gateway")
+
+Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE (S256)")
+Rel_R(apigw, redis, "Sessions and tokens")
+Rel_R(apigw, api, "Proxy with Bearer")
+Rel_R(apigw, crm_db, "Yandex ID profile")
+
+Rel_R(keycloak, openldap, "LDAP Federation\n(SEC-008)")
+Rel_R(keycloak, yandex_id, "Identity Brokering\n(OIDC, SEC-009)")
+
+Rel_R(mobile_app, chip, "Configuration commands")
+Rel_R(chip, api, "Device telemetry")
+Rel_R(api, db, "Read / Write")
+
+Rel_R(buyer, shop, "Select, order, pay")
+Rel_R(shop, crm, "Order sync")
+Rel_R(operator, crm, "Order management")
+Rel_R(crm, crm_db, "Read / Write")
+
+Rel_R(ml_engineer, cli_tool, "Data operations")
+Rel_R(cli_tool, db, "Read / Write")
+
+HIDE_STEREOTYPE()
+@enduml

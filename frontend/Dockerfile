@@ -1,7 +1,10 @@
 # Build stage
-FROM node:16-alpine as build
+FROM node:20-alpine as build
 
 WORKDIR /app
+
+ARG REACT_APP_BFF_URL=http://localhost:8081
+ENV REACT_APP_BFF_URL=$REACT_APP_BFF_URL
 
 # Copy package files
 COPY package.json package-lock.json ./

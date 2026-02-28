@@ -28,7 +28,8 @@ uid: jane.smith
 mail: jane@example.com
 userPassword: password
 
-dn: uid=alex,ou=People,dc=example,dc=com
+dn: uid=alex.johnson,ou=People,dc=example,dc=com
+objectClass: top
 objectClass: inetOrgPerson
 cn: Alex
 sn: Johnson
@@ -45,5 +46,5 @@ member: uid=jane.smith,ou=People,dc=example,dc=com
 dn: cn=prothetic_user,ou=Groups,dc=example,dc=com
 objectClass: groupOfNames
 cn: prothetic_user
-member: uid=alex.johnson,ou=People,dc=example,dc=com
 member: uid=john.doe,ou=People,dc=example,dc=com
+member: uid=alex.johnson,ou=People,dc=example,dc=com

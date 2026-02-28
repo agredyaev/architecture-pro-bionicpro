@@ -1,0 +1,114 @@
+@startuml c4_full
+' ============================================================================
+' File: c4_full.puml
+' Version: 5.0 | Date: 2026-02-28
+' Description: Combined C4 Container diagram for BionicPRO
+'              Security (SEC), Reports (RPT), Caching (PERF),
+'              CDC (CDC-001..CDC-004)
+' ============================================================================
+
+!pragma layout smetana
+
+!include <C4/C4_Container>
+!include ../../styles/yandex_c4_style.puml
+!include ../../styles/yandex_icons.puml
+
+LAYOUT_LANDSCAPE()
+
+title BionicPRO - C4 Container (Combined)
+
+Person(pilot, "Prosthesis Pilot", "Bionic prosthesis user.\nSource of myo-signals.\nRequests prosthesis report", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(buyer, "Buyer", "Selects, orders\nand pays for prosthesis", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(operator, "Production Operator", "Manages orders\nand manufacturing in CRM", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(ml_engineer, "ML Engineer", "Trains gesture\nrecognition models", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+
+System_Boundary(bionicpro, "BionicPRO") {
+
+    Boundary(edge, "Edge & Client Layer", $tags="layer") {
+        Container(chip, "Prosthesis Firmware", "ESP32 / C++", "Myo-sensor reading,\ngesture recognition,\ntelemetry transmission", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+        Container(mobile_app, "Mobile App", "iOS, Android", "Prosthesis configuration\nby pilot", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(frontend, "Frontend", "React / TypeScript", "SPA client.\nReport request button (RPT-005).\nHttpOnly cookie auth\n(FE-001..FE-006)", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(nginx, "Nginx CDN", "Nginx 1.25", "Caching proxy for Minio\ncdn.bionicpro.local\n(PERF-002, NG-001..NG-005)", $sprite="YandexNetworkLoadBalancer,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(gateway, "Gateway & IAM Layer", $tags="layer") {
+        Container(apigw, "API Gateway", "Rust / Axum", "PKCE, sessions, RBAC,\nAPI /reports, presigned URL\n(SEC-001..SEC-012, RPT-002..RPT-004,\nPERF-001, PERF-003, CDC-004)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(keycloak, "Keycloak", "IAM", "Authentication, authorization,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+        ContainerDb(redis, "Redis", "Redis 7", "Sessions, encrypted tokens,\nreport locks", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(processing, "Processing Layer", $tags="layer") {
+        Container(api, "API", "Backend", "Business logic\nand request handling", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(shop, "Online Store", "Bitrix24", "Prosthesis selection,\nordering and payment", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(crm, "CRM", "Bitrix24", "Customer and order\nmanagement", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(cli_tool, "CLI Tool", "Backend", "ML Engineer tooling", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+        Container(debezium, "Kafka Connect\n(Debezium)", "Debezium 2.5", "CDC from PostgreSQL WAL\n(pgoutput)\n(CDC-001)", $sprite="YandexDataTransfer,color=$YANDEX_ICON_COLOR")
+        Container(kafka, "Kafka", "Confluent 7.5", "Message broker\nTopics: crm.public.clients,\ncrm.public.orders\n(CDC-002)", $sprite="YandexMessageQueue,color=$YANDEX_ICON_COLOR")
+        Container(airflow, "Airflow 3", "Apache Airflow", "ETL orchestration\n(RPT-001)", $sprite="YandexDataProc,color=$YANDEX_ICON_COLOR")
+        Container(etl, "ETL", "Rust CLI\n(sqlx + Polars)", "Extract -> Transform -> Load\n(RPT-001)", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    }
+
+    Boundary(data, "Data Storage Layer", $tags="layer") {
+        ContainerDb(db, "App Database", "PostgreSQL", "Application data storage", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+        ContainerDb(crm_db, "CRM DB", "PostgreSQL 14\n(wal_level=logical)", "Customers, orders, telemetry\n(CDC-001: WAL for Debezium)", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+        ContainerDb(clickhouse, "ClickHouse", "ClickHouse 23.8", "OLAP data mart\ncdc_report_data_mart\n(CDC-003, CDC-004)", $sprite="YandexManagedClickhouse,color=$YANDEX_ICON_COLOR")
+        ContainerDb(minio, "Minio", "S3-compatible\nstorage", "Bucket reports-bucket (private)\nJSON reports (MN-001..MN-004)", $sprite="YandexObjectStorage,color=$YANDEX_ICON_COLOR")
+    }
+}
+
+System_Ext(openldap, "OpenLDAP", "External user directory\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+System_Ext(yandex_id, "Yandex ID", "External Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+
+' --- Pilot interactions ---
+Rel_R(pilot, frontend, "Opens SPA")
+Rel_R(pilot, nginx, "GET presigned URL\nhttps://cdn.bionicpro.local/...")
+Rel_R(pilot, mobile_app, "Controls prosthesis")
+Rel_R(pilot, chip, "Sends myo-signals")
+
+' --- Buyer ---
+Rel_R(buyer, shop, "Select, order, pay")
+
+' --- Operator & ML Engineer ---
+Rel_R(operator, crm, "Order management")
+Rel_R(ml_engineer, cli_tool, "Data operations")
+
+' --- Edge to Gateway ---
+Rel_R(frontend, apigw, "GET /api/reports\n(credentials: include)")
+Rel_R(mobile_app, apigw, "Requests via\nAPI Gateway")
+
+' --- Gateway internals ---
+Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE (S256)")
+Rel_R(apigw, redis, "Sessions, locks")
+Rel_R(apigw, api, "Proxy with Bearer")
+Rel_R(apigw, clickhouse, "SELECT FROM\ncdc_report_data_mart FINAL\n(CDC-004)")
+Rel_R(apigw, minio, "HEAD / PUT object\n(aws-sdk-s3)")
+
+' --- IAM external ---
+Rel_R(keycloak, openldap, "LDAP Federation\n(SEC-008)")
+Rel_R(keycloak, yandex_id, "Identity Brokering\n(SEC-009)")
+
+' --- Edge device flow ---
+Rel_R(mobile_app, chip, "Configuration commands")
+Rel_R(chip, api, "Device telemetry")
+
+' --- Processing to Data ---
+Rel_R(api, db, "Read / Write")
+Rel_R(shop, crm, "Order sync")
+Rel_R(crm, crm_db, "Read / Write")
+Rel_R(cli_tool, db, "Read / Write")
+
+' --- CDN ---
+Rel_R(nginx, minio, "proxy_pass\n(signature check)")
+
+' --- CDC pipeline ---
+Rel_R(crm_db, debezium, "WAL (pgoutput,\nCDC-001)")
+Rel_R(debezium, kafka, "Event publishing\n(CDC-002)")
+Rel_R(kafka, clickhouse, "KafkaEngine +\nMaterializedView\n(CDC-003)")
+
+' --- ETL pipeline ---
+Rel_R(airflow, etl, "DockerOperator:\nRust CLI launch\n(@daily)")
+Rel_R(etl, crm_db, "Extract: SELECT")
+Rel_R(etl, clickhouse, "Load: INSERT INTO\nreport_data_mart")
+
+HIDE_STEREOTYPE()
+@enduml
