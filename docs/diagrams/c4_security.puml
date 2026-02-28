@@ -1,8 +1,8 @@
 @startuml c4_security
 ' ============================================================================
-' Файл: c4_security.puml
-' Версия: 4.0 | Дата: 2026-02-27
-' Описание: C4-диаграмма контура безопасности (SEC-001..SEC-013)
+' File: c4_security.puml
+' Version: 5.0 | Date: 2026-02-28
+' Description: C4 Container diagram — Security (SEC-001..SEC-013)
 ' ============================================================================
 
 !pragma layout smetana
@@ -11,89 +11,71 @@
 !include ../../styles/yandex_c4_style.puml
 !include ../../styles/yandex_icons.puml
 
-skinparam dpi 280
+LAYOUT_LANDSCAPE()
 
-LAYOUT_LEFT_RIGHT()
+title BionicPRO - C4 Container (Security)
 
-title BionicPRO - C4 Container (Безопасность)
-
-Person(pilot, "Пилот протеза", "Пользователь бионического протеза.\nИсточник миосигналов", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
-Person(buyer, "Покупатель протеза", "Выбирает, заказывает\nи оплачивает протез", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
-Person_Ext(operator, "Оператор производства", "Управляет заказами\nи производством в CRM", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
-Person_Ext(ml_engineer, "ML-инженер", "Обучает модели\nраспознавания движений", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(pilot, "Prosthesis Pilot", "Bionic prosthesis user.\nSource of myo-signals", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person(buyer, "Buyer", "Selects, orders\nand pays for prosthesis", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(operator, "Production Operator", "Manages orders\nand manufacturing in CRM", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+Person_Ext(ml_engineer, "ML Engineer", "Trains gesture\nrecognition models", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
 
 System_Boundary(bionicpro, "BionicPRO") {
 
-    Container(chip, "Программа в чипе протеза", "ESP32 / C++", "Чтение миодатчиков,\nраспознавание движений,\nпередача телеметрии", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+    Boundary(edge, "Edge & Client Layer", $tags="layer") {
+        Container(chip, "Prosthesis Firmware", "ESP32 / C++", "Myo-sensor reading,\ngesture recognition,\ntelemetry transmission", $sprite="YandexComputeCloud,color=$YANDEX_ICON_COLOR")
+        Container(mobile_app, "Mobile App", "iOS, Android", "Prosthesis configuration\nby pilot", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(frontend, "Frontend", "React / TypeScript", "SPA client.\nHttpOnly cookie auth", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    }
 
-    Container(mobile_app, "Приложение настройки", "iOS, Android", "Донастройка протеза пилотом", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    Boundary(gateway, "Gateway & IAM Layer", $tags="layer") {
+        Container(apigw, "API Gateway", "Rust / Axum", "PKCE, sessions,\nAPI proxying\n(SEC-001..SEC-006, SEC-011, SEC-012)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(keycloak, "Keycloak", "IAM", "Authentication, authorization,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+        ContainerDb(redis, "Redis", "Redis 7", "Sessions, encrypted tokens", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
+    }
 
-    Container(frontend, "Frontend", "React / TypeScript", "SPA-клиент.\nРабота через HttpOnly cookie", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+    Boundary(processing, "Processing Layer", $tags="layer") {
+        Container(api, "API", "Backend", "Business logic\nand request handling", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
+        Container(shop, "Online Store", "Bitrix24", "Prosthesis selection,\nordering and payment", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(crm, "CRM", "Bitrix24", "Customer and order\nmanagement", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
+        Container(cli_tool, "CLI Tool", "Backend", "ML Engineer tooling", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    }
 
-    Container(apigw, "API Gateway", "Rust / Axum", "PKCE, сессии,\nпроксирование к API\n(SEC-001..SEC-006, SEC-011, SEC-012)", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
-
-    Container(keycloak, "Keycloak", "IAM", "Аутентификация, авторизация,\nOTP, LDAP Federation,\nIdentity Brokering\n(SEC-007..SEC-010, SEC-013)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
-
-    ContainerDb(redis, "Redis", "Redis 7", "Сессии и шифрованные маркеры", $sprite="YandexManagedRedis,color=$YANDEX_ICON_COLOR")
-
-    Container(api, "API", "Backend", "Бизнес-логика и обработка запросов", $sprite="YandexApiGateway,color=$YANDEX_ICON_COLOR")
-
-    ContainerDb(db, "База данных", "PostgreSQL", "Хранение данных приложения", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
-
-    ContainerDb(crm_db, "CRM DB", "PostgreSQL", "Клиенты, заказы, телеметрия", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
-
-    Container(shop, "Интернет-магазин", "Битрикс24", "Выбор, заказ и оплата протеза", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
-
-    Container(crm, "CRM", "Битрикс24", "Управление клиентами и заказами", $sprite="YandexCloudApps,color=$YANDEX_ICON_COLOR")
-
-    Container(cli_tool, "CLI Tool", "Backend", "Инструмент ML-инженера", $sprite="YandexCloudConsole,color=$YANDEX_ICON_COLOR")
+    Boundary(data, "Data Storage Layer", $tags="layer") {
+        ContainerDb(db, "App Database", "PostgreSQL", "Application data storage", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+        ContainerDb(crm_db, "CRM DB", "PostgreSQL", "Customers, orders, telemetry", $sprite="YandexManagedPostgresql,color=$YANDEX_ICON_COLOR")
+    }
 }
 
-System_Ext(openldap, "OpenLDAP", "Внешний каталог пользователей\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
-System_Ext(yandex_id, "Яндекс ID", "Внешний Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
+System_Ext(openldap, "OpenLDAP", "External user directory\n(SEC-008)", $sprite="YandexCloudOrganization,color=$YANDEX_ICON_COLOR")
+System_Ext(yandex_id, "Yandex ID", "External Identity Provider\n(SEC-009)", $sprite="YandexIdentityAndAccessManagement,color=$YANDEX_ICON_COLOR")
 
-Lay_R(pilot, frontend)
-Lay_R(frontend, apigw)
-Lay_R(apigw, keycloak)
-Lay_R(keycloak, openldap)
-Lay_D(openldap, yandex_id)
-Lay_D(keycloak, redis)
-Lay_D(apigw, api)
-Lay_R(api, db)
-Lay_R(db, crm_db)
-Lay_D(pilot, chip)
-Lay_R(chip, mobile_app)
-Lay_D(buyer, shop)
-Lay_R(shop, crm)
-Lay_R(crm, crm_db)
-Lay_D(ml_engineer, cli_tool)
-Lay_R(cli_tool, db)
+Rel_R(pilot, frontend, "Opens SPA")
+Rel_R(pilot, chip, "Sends myo-signals")
+Rel_R(pilot, mobile_app, "Controls prosthesis")
 
-Rel_R(pilot, frontend, "Открывает SPA")
 Rel_R(frontend, apigw, "cookie +\ncredentials: include")
+Rel_R(mobile_app, apigw, "Requests via\nAPI Gateway")
 
 Rel_R(apigw, keycloak, "OAuth 2.0 + PKCE (S256)")
-Rel_D(apigw, redis, "Сессии и маркеры")
-Rel_D(apigw, api, "Прокси с Bearer")
-Rel_D(apigw, crm_db, "Профиль Яндекс ID")
+Rel_R(apigw, redis, "Sessions and tokens")
+Rel_R(apigw, api, "Proxy with Bearer")
+Rel_R(apigw, crm_db, "Yandex ID profile")
 
 Rel_R(keycloak, openldap, "LDAP Federation\n(SEC-008)")
-Rel_D(keycloak, yandex_id, "Identity Brokering\n(OIDC, SEC-009)")
+Rel_R(keycloak, yandex_id, "Identity Brokering\n(OIDC, SEC-009)")
 
-Rel_D(pilot, chip, "Передает миосигналы")
-Rel_D(pilot, mobile_app, "Управляет протезом")
-Rel_R(mobile_app, chip, "Команды настройки")
-Rel_R(chip, api, "Техническая телеметрия")
-Rel_R(mobile_app, apigw, "Запросы через\nAPI Gateway")
-Rel_R(api, db, "Чтение/запись")
+Rel_R(mobile_app, chip, "Configuration commands")
+Rel_R(chip, api, "Device telemetry")
+Rel_R(api, db, "Read / Write")
 
-Rel_D(buyer, shop, "Выбор, заказ, оплата")
-Rel_R(shop, crm, "Синхронизация заказов")
-Rel_D(operator, crm, "Управление заказами")
-Rel_R(crm, crm_db, "Чтение/запись")
+Rel_R(buyer, shop, "Select, order, pay")
+Rel_R(shop, crm, "Order sync")
+Rel_R(operator, crm, "Order management")
+Rel_R(crm, crm_db, "Read / Write")
 
-Rel_D(ml_engineer, cli_tool, "Работа с данными")
-Rel_R(cli_tool, db, "Чтение/запись")
+Rel_R(ml_engineer, cli_tool, "Data operations")
+Rel_R(cli_tool, db, "Read / Write")
 
 HIDE_STEREOTYPE()
 @enduml

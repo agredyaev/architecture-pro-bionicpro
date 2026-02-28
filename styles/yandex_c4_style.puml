@@ -101,6 +101,9 @@ UpdateBoundaryStyle("system", $bgColor=$BOUNDARY_BG, $fontColor=$BOUNDARY_TEXT, 
 UpdateBoundaryStyle("container", $bgColor=$BOUNDARY_BG, $fontColor=$BOUNDARY_TEXT, $borderColor=$BOUNDARY_BORDER, $shape=RoundedBoxShape(), $borderThickness="1", $borderStyle=SolidLine())
 UpdateBoundaryStyle("enterprise", $bgColor=$BOUNDARY_BG, $fontColor=$BOUNDARY_TEXT, $borderColor=$BOUNDARY_BORDER, $shape=RoundedBoxShape(), $borderThickness="1", $borderStyle=SolidLine())
 
+' Transparent layer boundary for logical grouping
+AddBoundaryTag("layer", $bgColor="transparent", $fontColor=$SLATE_500, $borderColor=$SLATE_300, $borderStyle="dashed", $borderThickness="1")
+
 ' ============================================================================
 ' SKINPARAM — Premium typography, readable arrows
 ' ============================================================================
