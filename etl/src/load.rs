@@ -8,7 +8,7 @@ const BATCH_SIZE: usize = 10_000;
 pub async fn load_to_clickhouse(
     client: &reqwest::Client,
     ch_url: &str,
-    rows: &[ReportRow],
+    rows: &[ReportRow<'_>],
 ) -> Result<(), EtlError> {
     if rows.is_empty() {
         tracing::warn!("No rows to load into ClickHouse");
@@ -16,18 +16,18 @@ pub async fn load_to_clickhouse(
     }
 
     for (batch_idx, chunk) in rows.chunks(BATCH_SIZE).enumerate() {
-        let mut body = String::from(
-            "INSERT INTO report_data_mart \
+        let mut body = Vec::with_capacity(chunk.len() * 256 + 256);
+        body.extend_from_slice(
+            b"INSERT INTO report_data_mart \
              (user_id, prosthesis_id, report_date, avg_response_ms, \
               total_movements, error_count, battery_avg_pct, signal_quality, \
               crm_client_name, crm_order_date) FORMAT JSONEachRow\n",
         );
 
         for row in chunk {
-            let json_line = serde_json::to_string(row)
+            serde_json::to_writer(&mut body, row)
                 .map_err(|e| EtlError::Load(format!("JSON serialize: {e}")))?;
-            body.push_str(&json_line);
-            body.push('\n');
+            body.push(b'\n');
         }
 
         let response = client
@@ -174,18 +174,18 @@ mod tests {
     use super::*;
     use crate::transform::ReportRow;
 
-    fn sample_row() -> ReportRow {
+    fn sample_row() -> ReportRow<'static> {
         ReportRow {
             user_id: 1,
             prosthesis_id: 101,
-            report_date: "2026-02-20".into(),
+            report_date: "2026-02-20",
             avg_response_ms: 85.0,
             total_movements: 2200,
             error_count: 3,
             battery_avg_pct: 89.0,
             signal_quality: 0.84,
-            crm_client_name: "John Doe".into(),
-            crm_order_date: "2025-06-15".into(),
+            crm_client_name: "John Doe",
+            crm_order_date: "2025-06-15",
         }
     }
 
@@ -206,30 +206,31 @@ mod tests {
     #[test]
     fn json_each_row_batch_serialization() {
         let rows = vec![sample_row(), sample_row(), sample_row()];
-        let mut body = String::from(
-            "INSERT INTO report_data_mart \
+        let mut body = Vec::new();
+        body.extend_from_slice(
+            b"INSERT INTO report_data_mart \
              (user_id, prosthesis_id, report_date, avg_response_ms, \
               total_movements, error_count, battery_avg_pct, signal_quality, \
               crm_client_name, crm_order_date) FORMAT JSONEachRow\n",
         );
         for row in &rows {
-            let json_line = serde_json::to_string(row).unwrap();
-            body.push_str(&json_line);
-            body.push('\n');
+            serde_json::to_writer(&mut body, row).unwrap();
+            body.push(b'\n');
         }
 
-        assert!(body.contains("FORMAT JSONEachRow"));
-        assert!(body.contains("user_id"));
-        assert!(body.contains("prosthesis_id"));
+        let body_str = String::from_utf8(body).unwrap();
+        assert!(body_str.contains("FORMAT JSONEachRow"));
+        assert!(body_str.contains("user_id"));
+        assert!(body_str.contains("prosthesis_id"));
         // Три JSON-строки + header
-        let json_lines: Vec<&str> = body.lines().skip(1).filter(|l| !l.is_empty()).collect();
+        let json_lines: Vec<&str> = body_str.lines().skip(1).filter(|l| !l.is_empty()).collect();
         assert_eq!(json_lines.len(), 3, "Batch must contain exactly 3 JSON lines");
     }
 
     #[test]
     fn json_serialization_special_chars() {
         let mut row = sample_row();
-        row.crm_client_name = "O'Brien \"The Great\" \\test".into();
+        row.crm_client_name = "O'Brien \"The Great\" \\test";
         let json = serde_json::to_string(&row).unwrap();
         // JSON автоматически экранирует кавычки и обратные слеши
         assert!(json.contains("O'Brien"));

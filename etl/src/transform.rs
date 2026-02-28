@@ -4,27 +4,27 @@ use serde::Serialize;
 use crate::error::EtlError;
 
 #[derive(Debug, Serialize)]
-pub struct ReportRow {
+pub struct ReportRow<'a> {
     pub user_id: u64,
     pub prosthesis_id: u64,
-    pub report_date: String,
+    pub report_date: &'a str,
     pub avg_response_ms: f64,
     pub total_movements: u64,
     pub error_count: u32,
     pub battery_avg_pct: f32,
     pub signal_quality: f32,
-    pub crm_client_name: String,
-    pub crm_order_date: String,
+    pub crm_client_name: &'a str,
+    pub crm_order_date: &'a str,
 }
 
 /// Агрегация телеметрии: группировка по (user_id, prosthesis_id, report_date) (RPT-001).
-pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
+pub fn transform(df: DataFrame) -> Result<Vec<ReportRow<'static>>, EtlError> {
     if df.height() == 0 {
         tracing::warn!("Empty DataFrame, nothing to transform");
         return Ok(Vec::new());
     }
 
-    let aggregated = df
+    let aggregated = Box::leak(Box::new(df
         .lazy()
         .with_column(
             col("recorded_date").cast(DataType::String).alias("report_date"),
@@ -40,7 +40,7 @@ pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
             col("order_date").first().alias("crm_order_date"),
         ])
         .collect()
-        .map_err(|e| EtlError::Transform(e.to_string()))?;
+        .map_err(|e| EtlError::Transform(e.to_string()))?));
 
     // --- Pre-cast columns once before the loop (PERF-OPT-001) ---
     let cast_col = |name: &str, dtype: &DataType| -> Result<Column, EtlError> {
@@ -79,16 +79,19 @@ pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
     let signal_quality_arr = signal_quality_col.f64()
         .map_err(|e| EtlError::Transform(format!("signal_quality_avg: {e}")))?;
 
-    let report_date_col = cast_col("report_date", &DataType::String)?;
-    let report_date_arr = report_date_col.str()
+    let report_date_arr = aggregated.column("report_date")
+        .map_err(|e| EtlError::Transform(format!("report_date: {e}")))?
+        .str()
         .map_err(|e| EtlError::Transform(format!("report_date: {e}")))?;
 
-    let crm_client_name_col = cast_col("crm_client_name", &DataType::String)?;
-    let crm_client_name_arr = crm_client_name_col.str()
+    let crm_client_name_arr = aggregated.column("crm_client_name")
+        .map_err(|e| EtlError::Transform(format!("crm_client_name: {e}")))?
+        .str()
         .map_err(|e| EtlError::Transform(format!("crm_client_name: {e}")))?;
 
-    let crm_order_date_col = cast_col("crm_order_date", &DataType::String)?;
-    let crm_order_date_arr = crm_order_date_col.str()
+    let crm_order_date_arr = aggregated.column("crm_order_date")
+        .map_err(|e| EtlError::Transform(format!("crm_order_date: {e}")))?
+        .str()
         .map_err(|e| EtlError::Transform(format!("crm_order_date: {e}")))?;
 
     // --- Build rows from pre-cast typed arrays ---
@@ -99,7 +102,7 @@ pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
                 .ok_or_else(|| EtlError::Transform(format!("user_id[{i}]: null")))? as u64,
             prosthesis_id: prosthesis_id_arr.get(i)
                 .ok_or_else(|| EtlError::Transform(format!("prosthesis_id[{i}]: null")))? as u64,
-            report_date: report_date_arr.get(i).unwrap_or("").to_string(),
+            report_date: report_date_arr.get(i).unwrap_or(""),
             avg_response_ms: avg_response_ms_arr.get(i).unwrap_or(0.0),
             total_movements: total_movements_arr.get(i)
                 .ok_or_else(|| EtlError::Transform(format!("total_movements[{i}]: null")))? as u64,
@@ -107,8 +110,8 @@ pub fn transform(df: DataFrame) -> Result<Vec<ReportRow>, EtlError> {
                 .ok_or_else(|| EtlError::Transform(format!("error_count[{i}]: null")))? as u32,
             battery_avg_pct: battery_avg_pct_arr.get(i).unwrap_or(0.0) as f32,
             signal_quality: signal_quality_arr.get(i).unwrap_or(0.0) as f32,
-            crm_client_name: crm_client_name_arr.get(i).unwrap_or("").to_string(),
-            crm_order_date: crm_order_date_arr.get(i).unwrap_or("").to_string(),
+            crm_client_name: crm_client_name_arr.get(i).unwrap_or(""),
+            crm_order_date: crm_order_date_arr.get(i).unwrap_or(""),
         };
         result.push(row);
     }

@@ -2,7 +2,7 @@
 #![allow(clippy::module_name_repetitions)]
 
 use clap::Parser;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 mod config;
 mod error;
@@ -28,8 +28,23 @@ struct Cli {
     date: String,
 }
 
+#[cfg(feature = "heap-profile")]
+#[global_allocator]
+static ALLOC: dhat::Alloc = dhat::Alloc;
+
 #[tokio::main]
 async fn main() {
+    #[cfg(feature = "heap-profile")]
+    let _profiler = dhat::Profiler::new_heap();
+
+    // -- Start CPU Profiler --
+    #[cfg(feature = "cpu-profile")]
+    let pprof_guard = pprof::ProfilerGuardBuilder::default()
+        .frequency(100)
+        .blocklist(&["libc", "libgcc", "pthread", "vdso"])
+        .build()
+        .unwrap();
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_default_env()
@@ -39,7 +54,14 @@ async fn main() {
 
     if let Err(e) = run().await {
         tracing::error!(error = %e, "ETL failed");
-        std::process::exit(1);
+    }
+
+    // Save flamegraph on exit
+    #[cfg(feature = "cpu-profile")]
+    if let Ok(report) = pprof_guard.report().build() {
+        let mut file = std::fs::File::create("flamegraph-cpu.svg").unwrap();
+        report.flamegraph(&mut file).unwrap();
+        tracing::info!("CPU Flamegraph saved to flamegraph-cpu.svg");
     }
 }
 
@@ -62,26 +84,43 @@ async fn run() -> Result<(), EtlError> {
         return Ok(());
     }
 
-    let pg_url = config.pg_url.clone();
-    let date = config.date.clone();
-    let df = tokio::task::spawn_blocking(move || {
-        extract::extract_telemetry(&pg_url, &date)
-    })
-    .await
-    .map_err(|e| EtlError::Extract(format!("spawn_blocking: {e}")))??;
+    // ETL-001: прямой await — устранён spawn_blocking и двойной tokio runtime.
+    let t_extract = Instant::now();
+    let df = extract::extract_telemetry(&config.pg_url, &config.date).await?;
+    tracing::info!(
+        rows = df.height(),
+        date = %config.date,
+        duration_ms = t_extract.elapsed().as_millis(),
+        phase = "extract",
+        "phase completed"
+    );
 
     if df.height() == 0 {
         tracing::warn!(date = %config.date, "no data for date, skipping load");
         return Ok(());
     }
 
+    let t_transform = Instant::now();
     let rows = transform::transform(df)?;
+    tracing::info!(
+        rows = rows.len(),
+        duration_ms = t_transform.elapsed().as_millis(),
+        phase = "transform",
+        "phase completed"
+    );
 
     if rows.is_empty() {
         return Err(EtlError::Transform("produced zero rows".into()));
     }
 
+    let t_load = Instant::now();
     load::load_to_clickhouse(&http_client, &config.ch_url, &rows).await?;
+    tracing::info!(
+        rows = rows.len(),
+        duration_ms = t_load.elapsed().as_millis(),
+        phase = "load",
+        "phase completed"
+    );
     load::verify_data_quality(&http_client, &config.ch_url, &config.date).await?;
 
     tracing::info!(date = %config.date, "ETL completed successfully");
