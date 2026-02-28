@@ -14,7 +14,7 @@ PYTHON_BIN := $(shell command -v python3 2>/dev/null || command -v python 2>/dev
 .PHONY: help env env-gen up-core down-core up-task1 down-task1 up-task2 down-task2 \
   up-task3 down-task3 up-airflow down-airflow up-kafka down-kafka \
   up-all down-all ps logs config-check check-plantuml diagrams-svg clean \
-  check-python test-unit test-smoke test-all build-etl-image
+  check-python test-unit test-smoke test-all build-etl-image lint audit
 
 ## @@ Общие / Common
 help: ## Показать доступные цели
@@ -186,6 +186,15 @@ test-smoke: check-python ## Smoke-тест docker-compose (требует зап
 	@$(PYTHON_BIN) scripts/smoke_test.py
 
 test-all: test-unit test-smoke ## Запуск всех тестов
+
+## @@ Качество кода / Code Quality
+lint: ## Проверка clippy (auth + etl)
+	cargo clippy --manifest-path auth/Cargo.toml -- -D warnings
+	cargo clippy --manifest-path etl/Cargo.toml  -- -D warnings
+
+audit: ## Проверка зависимостей на CVE (auth + etl)
+	cargo audit --manifest-path auth/Cargo.toml
+	cargo audit --manifest-path etl/Cargo.toml
 
 ## @@ Очистка / Cleanup
 clean: ## Полная очистка проекта (контейнеры, образы, тома, сети)
