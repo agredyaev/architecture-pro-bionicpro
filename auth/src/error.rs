@@ -17,6 +17,7 @@ pub enum AppError {
     SessionNotFound,
 
     #[error("Token expired")]
+    #[allow(dead_code)]
     TokenExpired,
 
     #[error("Token refresh failed: {0}")]
@@ -84,10 +85,15 @@ impl IntoResponse for AppError {
 
         tracing::error!(status = %status, error = %self);
 
-        let body = axum::Json(json!({
-            "error": message,
-        }));
+        // Pre-serialize and set Content-Length to avoid dynamic BytesMut growth.
+        let body_bytes = serde_json::to_vec(&json!({ "error": message }))
+            .unwrap_or_default();
 
-        (status, body).into_response()
+        axum::http::Response::builder()
+            .status(status)
+            .header(axum::http::header::CONTENT_TYPE, "application/json")
+            .header(axum::http::header::CONTENT_LENGTH, body_bytes.len())
+            .body(axum::body::Body::from(body_bytes))
+            .unwrap()
     }
 }
