@@ -158,23 +158,45 @@ async fn response_contains_x_frame_options_deny() {
 // TC-CORS: проверка CORS-заголовков (SEC-002, §5 протокола)
 // --------------------------------------------------------------------------
 
+/// Test CORS middleware mirroring `middleware::cors::cors_middleware` (SEC-002).
+/// Uses `axum_mw::from_fn` — no `tower-http` cors feature required.
+async fn cors_test_middleware(
+    req: Request<Body>,
+    next: axum_mw::Next,
+) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    if req.method() == Method::OPTIONS {
+        return (
+            StatusCode::NO_CONTENT,
+            [
+                (header::ACCESS_CONTROL_ALLOW_ORIGIN,      HeaderValue::from_static("http://localhost:3000")),
+                (header::ACCESS_CONTROL_ALLOW_METHODS,     HeaderValue::from_static("GET, POST, OPTIONS")),
+                (header::ACCESS_CONTROL_ALLOW_HEADERS,     HeaderValue::from_static("content-type, x-csrf-token")),
+                (header::ACCESS_CONTROL_ALLOW_CREDENTIALS, HeaderValue::from_static("true")),
+                (header::ACCESS_CONTROL_MAX_AGE,           HeaderValue::from_static("86400")),
+                (header::VARY,                             HeaderValue::from_static("Origin")),
+            ],
+        )
+            .into_response();
+    }
+    let mut resp = next.run(req).await;
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_ORIGIN,
+        HeaderValue::from_static("http://localhost:3000"),
+    );
+    resp.headers_mut().insert(
+        header::ACCESS_CONTROL_ALLOW_CREDENTIALS,
+        HeaderValue::from_static("true"),
+    );
+    resp.headers_mut()
+        .insert(header::VARY, HeaderValue::from_static("Origin"));
+    resp
+}
+
 fn app_with_cors() -> Router {
-    use tower_http::cors::{AllowOrigin, CorsLayer};
-
-    let cors = CorsLayer::new()
-        .allow_origin(AllowOrigin::exact(
-            "http://localhost:3000".parse().unwrap(),
-        ))
-        .allow_methods([Method::GET, Method::POST, Method::OPTIONS])
-        .allow_headers([
-            header::CONTENT_TYPE,
-            axum::http::HeaderName::from_static("x-csrf-token"),
-        ])
-        .allow_credentials(true);
-
     Router::new()
         .route("/me", get(|| async { "ok" }))
-        .layer(cors)
+        .layer(axum_mw::from_fn(cors_test_middleware))
 }
 
 #[tokio::test]
