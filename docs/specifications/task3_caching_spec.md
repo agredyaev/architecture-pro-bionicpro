@@ -50,16 +50,16 @@
 3. Проверка роли → prothetic_user? (нет → 403)
 4. Формирование ключа → reports/{user_id}/report_{from}_{to}.json
 5. Блокировка в Redis → SET lock_key NX EX 30 (однократное выполнение)
-6. HEAD в Minio → объект существует? (PERF-OPT-003: S3 HEAD первым)
+6. HEAD в Minio → объект существует?
    ├─ Попадание → сформировать подписанный URL (120 сек) → CDN URL → клиенту
-   └─ Промах → проверка max(report_date) в Redis (TTL 60с, PERF-OPT-003) → ClickHouse → PUT Minio → CDN URL
+   └─ Промах → проверка max(report_date) в Redis (TTL 60с) → ClickHouse → PUT Minio → CDN URL
 7. Снять блокировку
 ```
 
 ### 3.3. Отложенное кеширование (cache-aside)
 
 BFF реализует паттерн отложенного кеширования:
-- При первом запросе: проверка `max(report_date)` в Redis-кеше (TTL 60с, PERF-OPT-003), при промахе — запрос к ClickHouse + сохранение в Redis. Данные сериализуются в JSON, загружаются в Minio.
+- При первом запросе: проверка `max(report_date)` в Redis-кеше (TTL 60с), при промахе — запрос к ClickHouse + сохранение в Redis. Данные сериализуются в JSON, загружаются в Minio.
 - При повторном запросе: HEAD-запрос к Minio подтверждает наличие объекта, формируется presigned URL.
 - Объект в Minio содержит полный JSON-отчёт, доступный клиенту по подписанному URL.
 

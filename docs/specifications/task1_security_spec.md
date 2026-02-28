@@ -33,8 +33,8 @@
 Клиентская часть (React SPA) не взаимодействует с Keycloak напрямую. Все операции авторизации проходят через `auth`:
 1. Клиент → `GET /login` → BFF генерирует PKCE, сохраняет `code_verifier` + `state` в сессию → HTTP 302 на Keycloak.
 2. Keycloak → `GET /callback?code=...&state=...` → BFF проверяет `state`, обменивает код + `code_verifier` + `client_secret` на маркеры → шифрует refresh_token (AES-256-GCM) → сохраняет в Redis → `Set-Cookie` → HTTP 302.
-3. Клиент → `GET /api/reports` (с cookie) → промежуточные слои проверяют сессию/роль (PERF-OPT-005: `SessionData` в request extensions, однократное чтение из Redis) → при истечении выполняется refresh (проверка `access_token_expires_at` без JWT decode) → ротация session_id (управляется `ROTATE_SESSION_EACH_REQUEST`).
-4. Клиент → `GET/POST /api/{*path}` (с cookie) → промежуточные слои проверяют сессию/роль → при истечении выполняется refresh → ротация session_id → прокси к API (PERF-OPT-004: streaming body).
+3. Клиент → `GET /api/reports` (с cookie) → `session_guard` проверяет сессию и роль (однократное чтение `SessionData` из Redis через `request.extensions`) → `token_refresh` при истечении выполняет refresh (`access_token_expires_at` проверяется без JWT decode) и, если `ROTATE_SESSION_EACH_REQUEST=true`, выполняет ротацию session_id.
+4. Клиент → `GET/POST /api/{*path}` (с cookie) → те же промежуточные слои (`session_guard` + `token_refresh`) → прокси к API (streaming body без буферизации через `wrap_stream`/`bytes_stream`).
 
 ### 3.2. Слои DDD
 
@@ -52,12 +52,14 @@
 - `oauth_client: BasicClient` — OAuth 2.0 клиент (PKCE).
 - `http_client: reqwest::Client` — HTTP-клиент для Keycloak API.
 - `db_pool: sqlx::PgPool` — пул подключений к PostgreSQL.
+- `health_cache: HealthCache` — кешированный результат проверки PostgreSQL (TTL 5 с).
+- `cors_config: CorsConfig` — разрешённый CORS-origin из `FRONTEND_URL`.
 
-Передаётся через `State<AppState>` в каждый обработчик.
+Передаётся через `State<Arc<AppState>>` в каждый обработчик.
 
-Конфигурационные параметры (PERF-OPT-005):
-- `ROTATE_SESSION_EACH_REQUEST` (по умолчанию `true`) — управляет ротацией session_id.
-- `REPORT_MAX_DATE_TTL_SECS` (по умолчанию 60) — TTL кеша `max(report_date)` в Redis (PERF-OPT-003).
+Конфигурационные параметры:
+- `ROTATE_SESSION_EACH_REQUEST` (по умолчанию `false`) — управляет ротацией session_id при каждом запросе к защищённому ресурсу. При значении `false` ротация выполняется только при входе. Значение `false` рекомендовано OWASP и снижает нагрузку на Redis.
+- `REPORT_CACHE_TTL_SECS` (по умолчанию 3600) — TTL кеша отчётов на стороне BFF (не используется в текущей реализации; зарезервирован для будущей оптимизации).
 
 ---
 
@@ -72,8 +74,8 @@
 | GET | `/callback` | Обмен кода на маркеры | Нет (проверка `state`) |
 | POST | `/logout` | Инвалидация сессии | Сессия |
 | GET | `/me` | Информация о пользователе | Сессия + session_guard |
-| GET | `/api/reports` | Получение URL отчёта (S3/CDN) | Сессия + session_guard + token_refresh + session_rotation |
-| GET/POST | `/api/{*path}` | Проксирование к API | Сессия + session_guard + token_refresh + session_rotation |
+| GET | `/api/reports` | Получение URL отчёта (S3/CDN) | Сессия + session_guard + token_refresh |
+| GET/POST | `/api/{*path}` | Проксирование к API | Сессия + session_guard + token_refresh |
 
 ### 4.2. Формат ответа GET /me
 
@@ -113,7 +115,7 @@
 |---|---|---|
 | 1 | Сложность настройки Keycloak (LDAP + MFA + Яндекс ID) | Пошаговая конфигурация + экспорт realm после каждого шага |
 | 2 | Утечка маркеров при неверной конфигурации cookie | Тест: инспекция ответов BFF на отсутствие маркеров |
-| 3 | Session Fixation | Ротация session_id при каждом запросе к защищённому ресурсу (SEC-006) |
+| 3 | Session Fixation | Ротация session_id при входе (обязательно); при каждом запросе к защищённому ресурсу — опционально (`ROTATE_SESSION_EACH_REQUEST`, по умолчанию `false`) |
 | 4 | CSRF-атака | Двойная отправка маркера: cookie + заголовок `X-CSRF-Token` для запросов, изменяющих состояние |
 | 5 | Компрометация refresh_token в Redis | Шифрование AES-256-GCM; ключ из переменной окружения `ENCRYPTION_KEY` |
 
@@ -136,7 +138,7 @@
 | TC-SEC-001 | `GET /login` → запрос к Keycloak содержит `code_challenge` и `code_challenge_method=S256` |
 | TC-SEC-002 | `GET /callback` → заголовок `Set-Cookie` содержит `HttpOnly`, `SameSite=Strict` |
 | TC-SEC-003 | Ответы `/me`, `/api/*` не содержат полей `access_token`, `refresh_token` |
-| TC-SEC-006 | Два запроса к `/me` → cookie `bionicpro_session` различаются |
+| TC-SEC-006 | При `ROTATE_SESSION_EACH_REQUEST=true`: два запроса к `/me` → cookie `bionicpro_session` различаются |
 | TC-SEC-008 | Вход `john.doe` (LDAP) → HTTP 200; вход `jane.smith` → `/api/reports` → HTTP 403 |
 | TC-SEC-012 | Пользователь с ролью `user` → GET `/api/reports` → HTTP 403 |
 

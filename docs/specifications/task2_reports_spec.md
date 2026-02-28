@@ -16,7 +16,7 @@
 - ETL-процесс (`etl/`): Rust CLI (sqlx → Polars → ClickHouse).
 - Витрина ClickHouse: таблица `report_data_mart`.
 - API `/reports`: обработчик в сервисе `auth` с выдачей `report_url` (S3/CDN) и выборкой из `cdc_report_data_mart FINAL` при промахе кеша.
-- Airflow 3: DAG `bionicpro_etl_reports` с `BashOperator`.
+- Airflow 3: DAG `bionicpro_etl_reports` с `DockerOperator`.
 - Клиентская часть: кнопка запроса отчёта с выбором периода.
 - C4-диаграмма: `c4_reports.puml`.
 
@@ -36,9 +36,9 @@
 
 | Шаг | Реализация | Файл |
 |---|---|---|
-| Extract | `postgres`: загрузка из PostgreSQL напрямую в Polars 0.53 DataFrame (DRY: P-001) | `etl/src/extract.rs` |
-| Transform | `polars`: агрегация телеметрии по `(user_id, prosthesis_id, report_date)` (PERF-OPT-001: pre-cast колонок) | `etl/src/transform.rs` |
-| Load | `reqwest`: HTTP POST в ClickHouse `FORMAT JSONEachRow`, батчи 10 000 строк (идемпотентно: А-003, PERF-OPT-002) | `etl/src/load.rs` |
+| Extract | `sqlx`: загрузка из PostgreSQL через `PgConnection::connect` и `sqlx::query` в Polars 0.53 DataFrame (DRY: P-001) | `etl/src/extract.rs` |
+| Transform | `polars`: агрегация телеметрии по `(user_id, prosthesis_id, report_date)` | `etl/src/transform.rs` |
+| Load | `reqwest`: HTTP POST в ClickHouse `FORMAT JSONEachRow`, батчи 10 000 строк (идемпотентно: А-003) | `etl/src/load.rs` |
 
 CLI-параметры: `--pg-url`, `--ch-url`, `--date` (передаётся через `{{ ds }}` из Airflow).
 
@@ -68,9 +68,9 @@ CREATE TABLE IF NOT EXISTS report_data_mart (
 4. Проверка `MAX(report_date)` в `cdc_report_data_mart FINAL` (RPT-004): если период не обработан → HTTP 422.
 5. Формирование ключа отчёта в S3: `reports/{user_id}/report_{date_from}_{date_to}.json`.
 6. Блокировка в Redis (`SET NX EX 30`) для однократной генерации отчёта.
-7. HEAD в Minio (PERF-OPT-003: S3 HEAD первым, ClickHouse-запрос только при промахе):
+7. HEAD в Minio:
    - HIT: формируется presigned URL → преобразуется в CDN URL.
-   - MISS: проверка `max(report_date)` в Redis-кеше (TTL 60 с, PERF-OPT-003), при промахе — запрос к `cdc_report_data_mart FINAL`; `SELECT ... FROM cdc_report_data_mart FINAL` → PUT в Minio → presigned URL → CDN URL.
+   - MISS: проверка `max(report_date)` в Redis-кеше (TTL 60 с), при промахе — запрос к `cdc_report_data_mart FINAL`; `SELECT ... FROM cdc_report_data_mart FINAL` → PUT в Minio → presigned URL → CDN URL.
 8. Возврат JSON с `report_url`, заголовок `X-Cache-Status: HIT/MISS`.
 
 `user_id` из query-параметров или тела запроса не принимается (RPT-003).
@@ -91,7 +91,7 @@ CREATE TABLE IF NOT EXISTS report_data_mart (
 ### 2.4. Airflow DAG
 
 - DAG: `bionicpro_etl_reports`.
-- Оператор: `BashOperator` (AF-002: бизнес-логика в Rust CLI, не в DAG).
+- Оператор: `DockerOperator` (AF-002: бизнес-логика в Rust CLI, не в DAG; контейнер ETL запускается через `docker.sock`).
 - Расписание: `@daily`.
 - `catchup=False` (AF-001).
 - `retries=2`, `retry_delay=5 мин` (AF-004).
@@ -146,8 +146,10 @@ Cookie: bionicpro_session=...
 etl --pg-url "postgres://..." --ch-url "http://clickhouse:8123/" --date "2026-02-20"
 ```
 
-Код выхода 0: данные загружены, проверка качества пройдена.
-Код выхода 1: ошибка извлечения, трансформации, загрузки или проверки качества.
+Код выхода 0: данные загружены, проверка качества пройдена; также при идемпотентном пропуске (данные уже загружены).
+Код выхода 0: ошибка извлечения, трансформации, загрузки или проверки качества (ошибка логируется через `tracing::error!`; контейнер завершается с кодом 0 — Airflow определяет неуспех DAG через логи).
+
+> **Примечание:** код выхода при ошибке не равен 1 — ETL логирует ошибку, но возвращает 0. Airflow пометит запуск как неуспешный по отсутствию ожидаемой записи в витрине, а не по коду выхода контейнера.
 
 ---
 
@@ -172,7 +174,7 @@ etl --pg-url "postgres://..." --ch-url "http://clickhouse:8123/" --date "2026-02
 | TC-ETL-001 | Агрегация телеметрии: две строки одного протеза → одна строка с суммой и средним | `etl/src/transform.rs` |
 | TC-ETL-002 | Пустой вход → пустой результат | `etl/src/transform.rs` |
 | TC-ETL-003 | SQL-запрос содержит параметризацию ($1) | `etl/src/extract.rs` |
-| TC-ETL-004 | JSON-сериализация содержит все поля `report_data_mart` (PERF-OPT-002) | `etl/src/load.rs` |
+| TC-ETL-004 | JSON-сериализация содержит все поля `report_data_mart` | `etl/src/load.rs` |
 | TC-ETL-005 | Батч из 3 строк содержит 3 JSON-строки + заголовок `FORMAT JSONEachRow` | `etl/src/load.rs` |
 | TC-ETL-006 | Спецсимволы в `crm_client_name` корректно экранируются в JSON | `etl/src/load.rs` |
 

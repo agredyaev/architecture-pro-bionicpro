@@ -13,10 +13,10 @@
 | SEC-003 | `auth/src/services/session.rs` — маркеры сохраняются в Redis через `tower-sessions` | TC-SEC-003: в ответе клиенту отсутствуют поля `access_token`, `refresh_token` |
 | SEC-004 | `auth/src/services/token.rs` — `encrypt_refresh_token()` (AES-256-GCM) | TC-SEC-004: значение в Redis не совпадает с исходным refresh_token |
 | SEC-005 | `auth/src/middleware/token_refresh.rs` — `is_token_expired()` → `exchange_refresh_token()` | TC-SEC-005: запрос после истечения access_token возвращает корректный ответ |
-| SEC-006 | `auth/src/middleware/session_rotation.rs` — `rotate_session()` → `session.cycle_id()` | TC-SEC-006: `session_id` до и после запроса к защищённому ресурсу не совпадают |
+| SEC-006 | `auth/src/middleware/token_refresh.rs` — вызов `rotate_session()` при `config.rotate_session_each_request == true`; `auth/src/services/session.rs` — `rotate_session()` → `session.cycle_id()` | TC-SEC-006: при `ROTATE_SESSION_EACH_REQUEST=true` — `session_id` до и после запроса к защищённому ресурсу не совпадают |
 | SEC-007 | `keycloak/realm-export.json` — `auth-otp-form` с `requirement: REQUIRED` | TC-SEC-007: вход без OTP завершается отказом |
 | SEC-008 | `keycloak/realm-export.json` — `UserStorageProvider` (LDAP); `ldap/config.ldif` | TC-SEC-008: вход `john.doe` (LDAP) завершается успешно |
-| SEC-009 | `keycloak/realm-export.json` — `identityProviders` (yandex); `auth/src/db/users.rs` — `upsert_yandex_profile()` | TC-SEC-009: вход через Яндекс ID создаёт запись в `yandex_profiles` |
+| SEC-009 | `keycloak/realm-export.json` — `identityProviders` (yandex); запись `yandex_profiles` создаётся Keycloak (`storeToken: true`); `auth/src/db/users.rs` — `upsert_yandex_profile()` определена (`#[allow(dead_code)]`), не вызывается в runtime | TC-SEC-009: вход через Яндекс ID создаёт запись в `yandex_profiles` |
 | SEC-010 | `keycloak/realm-export.json` — `accessTokenLifespan: 120` | TC-SEC-010: декодирование JWT показывает `exp - iat = 120` |
 | SEC-011 | `auth/src/main.rs` — `Expiry::OnInactivity(Duration::minutes(30))` | TC-SEC-011: cookie содержит `Max-Age=1800` |
 | SEC-012 | `auth/src/middleware/session_guard.rs` — `require_role_prothetic_user()` | TC-SEC-012: пользователь с ролью `user` получает HTTP 403 |
@@ -26,7 +26,7 @@
 
 | Requirement_ID | Реализация | Тест |
 |---|---|---|
-| RPT-001 | `airflow/dags/etl_reports.py`; `etl/src/main.rs`; `clickhouse/init/01_report_data_mart.sql` | TC-RPT-DAG: DAG `bionicpro_etl_reports` содержит `@daily`, `catchup=False`, `BashOperator` |
+| RPT-001 | `airflow/dags/etl_reports.py`; `etl/src/main.rs`; `clickhouse/init/01_report_data_mart.sql` | TC-RPT-DAG: DAG `bionicpro_etl_reports` содержит `@daily`, `catchup=False`, `DockerOperator` |
 | RPT-002 | `auth/src/routes/reports.rs`; `auth/src/services/reports.rs` — `fetch_report_s3()` (MISS: `SELECT ... FROM cdc_report_data_mart FINAL`) | TC-PERF-001: контракт `/api/reports` содержит `report_url`; повторный запрос возвращает CDN URL |
 | RPT-003 | `auth/src/routes/reports.rs` — `user_id` извлекается из сессии (`get_session_data`) | TC-RPT-003: `user_id` берётся из сессии, query-параметр `user_id` не используется (инспекция кода) |
 | RPT-004 | `auth/src/services/reports.rs` — `check_data_availability()` по `cdc_report_data_mart FINAL` | TC-RPT-004: запрос за необработанный период → HTTP 422 |
@@ -61,13 +61,3 @@
 | KF-003 | `docker-compose.yaml` — `command: postgres -c wal_level=logical` (crm_db) | Инспекция конфигурации |
 | CH-002 | `clickhouse/init/02_cdc_tables.sql` — `ENGINE = ReplacingMergeTree(cdc_lsn)` | Инспекция SQL |
 | CH-005 | `auth/src/services/reports.rs` — `SELECT ... FROM cdc_report_data_mart FINAL` | Инспекция кода |
-
-## Оптимизация производительности
-
-| Requirement_ID | Реализация | Тест |
-|---|---|---|
-| PERF-OPT-001 | `etl/src/transform.rs` — pre-cast колонок до цикла, типизированный доступ через `ChunkedArray` | TC-ETL-001, TC-ETL-002 (без изменений) |
-| PERF-OPT-002 | `etl/src/load.rs` — `FORMAT JSONEachRow`, батчи 10 000 строк | TC-ETL-004, TC-ETL-005, TC-ETL-006 |
-| PERF-OPT-003 | `auth/src/services/reports.rs` — Redis-кеш `report_max_date` (TTL 60s); `auth/src/routes/reports.rs` — S3 HEAD перед `check_data_availability` | TC-PERF-001 |
-| PERF-OPT-004 | `auth/src/routes/proxy.rs` — streaming request/response body | Существующие тесты proxy |
-| PERF-OPT-005 | `auth/src/middleware/session_guard.rs`, `token_refresh.rs` — `SessionData` в request extensions; `session_rotation.rs` — `ROTATE_SESSION_EACH_REQUEST` | TC-SEC-005, TC-SEC-006 |

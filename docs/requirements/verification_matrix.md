@@ -13,7 +13,7 @@
 | SEC-003 | Test, Analysis | Тело ответа BFF не содержит полей `access_token`, `refresh_token` | Интеграционный тест: инспекция JSON-ответов `/me`, `/api/*` |
 | SEC-004 | Inspection, Test | Значение ключа сессии в Redis (поле `encrypted_refresh_token`) не совпадает с исходным refresh_token | redis-cli: GET → сравнение с исходным значением |
 | SEC-005 | Test | Запрос после истечения access_token (120 секунд) возвращает HTTP 200 (обновление выполнено) | Интеграционный тест: выждать 121 секунду → запрос к `/me` |
-| SEC-006 | Test | Значение cookie `bionicpro_session` изменяется после каждого запроса к защищённому маршруту | Интеграционный тест: два последовательных запроса → сравнение cookie |
+| SEC-006 | Test | При `ROTATE_SESSION_EACH_REQUEST=true`: значение cookie `bionicpro_session` изменяется после каждого запроса к защищённому маршруту | Интеграционный тест: два последовательных запроса → сравнение cookie |
 | SEC-007 | Demonstration | Вход без настроенного OTP завершается экраном настройки OTP; повторный вход без OTP-кода — отказ | Ручная демонстрация через Keycloak UI |
 | SEC-008 | Test, Demonstration | Вход `john.doe` (LDAP) завершается HTTP 302 → `/callback`; вход `jane.smith` (LDAP, роль `user`) → доступ к `/api/reports` → HTTP 403 | Интеграционный тест + ручная демонстрация |
 | SEC-009 | Test, Demonstration | После входа через Яндекс ID таблица `yandex_profiles` содержит запись с `keycloak_user_id` | SQL: `SELECT COUNT(*) FROM yandex_profiles WHERE keycloak_user_id = $1` |
@@ -61,13 +61,3 @@
 | KF-003 | Inspection | `docker-compose.yaml` содержит `command: postgres -c wal_level=logical` для сервиса `crm_db` | Инспекция конфигурации |
 | CH-002 | Inspection | `clickhouse/init/02_cdc_tables.sql` содержит `ENGINE = ReplacingMergeTree(cdc_lsn)` | Инспекция SQL |
 | CH-005 | Inspection | `auth/src/services/reports.rs` содержит `FROM cdc_report_data_mart FINAL` в запросах `check_data_availability` и `fetch_report` | Инспекция кода |
-
-## Оптимизация производительности
-
-| Requirement_ID | Метод верификации | Критерий прохождения | Инструмент |
-|---|---|---|---|
-| PERF-OPT-001 | Test | `transform_aggregates_telemetry_by_prosthesis` зелёный; pre-cast колонок до цикла (инспекция) | `cargo test` (Docker) |
-| PERF-OPT-002 | Test | JSON-батч содержит корректные поля; спецсимволы экранированы; `BATCH_SIZE = 10_000` | `cargo test` (Docker) |
-| PERF-OPT-003 | Test, Inspection | `check_data_availability` использует Redis-кеш `report_max_date` (TTL 60s); S3 HEAD перед ClickHouse | Инспекция кода + `cargo test` |
-| PERF-OPT-004 | Inspection | `proxy_to_api` не вызывает `to_bytes()`; тело передаётся через `wrap_stream()` / `bytes_stream()` | Инспекция кода |
-| PERF-OPT-005 | Test, Inspection | `get_session_data` вызывается 1 раз в цепочке middleware; `access_token_expires_at` проверяется без JWT decode | Инспекция кода + `cargo test` |
