@@ -3,7 +3,13 @@ name = "auth"
 version = "0.1.0"
 edition = "2024"
 
+[features]
+heap-profile = ["dhat"]
+cpu-profile = ["pprof"]
+
 [dependencies]
+dhat = { version = "0.3", optional = true }
+pprof = { version = "0.14", features = ["flamegraph"], optional = true }
 # HTTP-сервер, маршрутизация
 axum = { version = "0.8.8", features = ["macros"] }
 tokio = { version = "1.49.0", features = ["full"] }
@@ -12,8 +18,8 @@ tokio = { version = "1.49.0", features = ["full"] }
 tower-sessions = "0.14"
 tower-sessions-redis-store = "0.16"
 
-# CORS
-tower-http = { version = "0.6", features = ["cors", "set-header"] }
+# CORS (cors feature removed — PLAN-002: replaced by custom Arc-based middleware)
+tower-http = { version = "0.6", features = ["set-header"] }
 tower = "0.5"
 
 # OAuth 2.0 + PKCE
@@ -65,7 +71,13 @@ aws-sdk-s3 = "1"
 aws-config = "1"
 aws-credential-types = "1"
 
+# Метрики — PLAN-001: AtomicU64 в AppState, ручной /metrics handler.
+# axum-prometheus и metrics удалены: они добавляли +9.3 KB/req через hashbrown.
+
 [dev-dependencies]
 axum-test = "16"
 time = { version = "0.3", features = ["macros"] }
 tokio-test = "0.4"
+
+[profile.release]
+debug = true

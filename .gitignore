@@ -5,6 +5,7 @@
 # Secrets
 .env
 env/
+.venv/
 
 # Rust
 auth/target/
